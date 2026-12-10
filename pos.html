@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Kasir · Loka Palace</title>
   <link rel="icon" href="assets/loka-logo.jpeg">
-  <link rel="stylesheet" href="assets/pos.css">
+  <link rel="stylesheet" href="assets/pos.css?v=chart-20261210">
 </head>
 <body>
   <header class="pos-header"><img src="assets/loka-logo.jpeg" alt=""><div><small>LOKA PALACE</small><h1>Kasir</h1></div><button id="logout" type="button" hidden>Keluar</button></header>
@@ -25,6 +25,11 @@
           <article><span>Bulan ini</span><strong id="sales-month">Rp 0</strong><small id="sales-month-count">0 pesanan lunas</small></article>
           <article><span>Total pendapatan</span><strong id="sales-all">Rp 0</strong><small id="sales-all-count">Omzet seluruh pesanan lunas</small></article>
         </div>
+        <section class="sales-chart" aria-labelledby="sales-chart-title">
+          <div class="chart-heading"><h3 id="sales-chart-title">Grafik omzet</h3><div class="chart-periods" role="tablist" aria-label="Periode grafik omzet"><button type="button" role="tab" aria-selected="true" data-period="daily">Harian</button><button type="button" role="tab" aria-selected="false" data-period="monthly">Bulanan</button><button type="button" role="tab" aria-selected="false" data-period="yearly">Tahunan</button></div></div>
+          <div class="sales-chart-scroll"><div id="sales-chart-bars" class="sales-chart-bars" role="group" aria-label="Omzet harian"></div></div>
+          <p id="sales-chart-detail" class="sales-chart-detail" role="status">Pilih batang untuk melihat jumlah pesanan.</p>
+        </section>
         <h3>Paling laris bulan ini</h3><ol id="sales-top"><li>Belum ada penjualan bulan ini.</li></ol>
         <p id="sales-warning" class="sales-warning" hidden></p>
         <p class="sales-note">Angka di atas adalah omzet dari pesanan yang telah dikonfirmasi lunas. Laba bersih memerlukan data biaya.</p>
@@ -35,7 +40,7 @@
     </section>
   </main>
   <div id="print-area" hidden></div>
-  <script src="assets/payment-config.js"></script>
-  <script src="assets/pos.js"></script>
+  <script src="assets/payment-config.js?v=qris-20261210"></script>
+  <script src="assets/pos.js?v=chart-20261210"></script>
 </body>
 </html>

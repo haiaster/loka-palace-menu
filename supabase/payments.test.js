@@ -139,4 +139,10 @@ test('sales use Jakarta calendar dates and exclude unpaid and unresolved double 
   assert.equal(summary.allTimeRevenue, 75000);
   assert.equal(summary.topProducts[0].qty, 1);
   assert.equal(summary.unresolvedDoublePayments, 1);
+  assert.deepEqual(summary.charts.daily.at(-1), { key:'2026-12-09', revenue:25000, orders:1 });
+  assert.deepEqual(summary.charts.monthly.at(-2), { key:'2026-11', revenue:50000, orders:1 });
+  assert.deepEqual(summary.charts.yearly.at(-1), { key:'2026', revenue:75000, orders:2 });
+  assert.equal(summary.charts.daily.length, 7);
+  assert.equal(summary.charts.monthly.length, 12);
+  assert.equal(summary.charts.yearly.length, 5);
 });

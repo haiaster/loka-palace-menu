@@ -11,6 +11,9 @@
   let orders = [];
   let timer;
   let lastSummaryAt = 0;
+  let salesCharts = null;
+  let chartPeriod = 'daily';
+  let selectedChartKey = null;
   const notice = message => { $('notice').textContent = message; };
   async function ensureToken() {
     if (!session?.refresh_token) throw new Error('Sesi kasir habis. Masuk lagi.');
@@ -74,7 +77,36 @@
       : '<li>Belum ada penjualan bulan ini.</li>';
     $('sales-warning').hidden = !summary.unresolvedDoublePayments;
     $('sales-warning').textContent = summary.unresolvedDoublePayments ? `${summary.unresolvedDoublePayments} pembayaran ganda perlu diperiksa; belum dimasukkan ke omzet.` : '';
+    salesCharts = summary.charts;
+    renderChart();
     lastSummaryAt = Date.now();
+  }
+  function chartLabel(key, period, full = false) {
+    if (period === 'yearly') return key;
+    const date = new Date(`${key}${period === 'monthly' ? '-01' : ''}T00:00:00+07:00`);
+    return new Intl.DateTimeFormat('id-ID', {
+      timeZone:'Asia/Jakarta',
+      ...(period === 'daily' ? { day:'numeric', month:'short', ...(full ? { year:'numeric' } : {}) } : { month:'short', year:full ? 'numeric' : '2-digit' })
+    }).format(date);
+  }
+  function renderChart() {
+    const series = salesCharts?.[chartPeriod] || [];
+    const max = Math.max(1, ...series.map(bucket => bucket.revenue));
+    if (!series.some(bucket => bucket.key === selectedChartKey)) selectedChartKey = series.at(-1)?.key || null;
+    document.querySelectorAll('.chart-periods button').forEach(button => {
+      button.setAttribute('aria-selected', String(button.dataset.period === chartPeriod));
+    });
+    $('sales-chart-bars').dataset.period = chartPeriod;
+    $('sales-chart-bars').setAttribute('aria-label', `Omzet ${ { daily:'harian', monthly:'bulanan', yearly:'tahunan' }[chartPeriod] }`);
+    $('sales-chart-bars').innerHTML = series.map(bucket => {
+      const label = chartLabel(bucket.key, chartPeriod);
+      const height = Math.round(bucket.revenue / max * 100);
+      return `<button type="button" class="chart-bar" data-key="${escape(bucket.key)}" aria-label="${escape(chartLabel(bucket.key, chartPeriod, true))}: ${escape(rupiah(bucket.revenue))}, ${bucket.orders} pesanan lunas" aria-pressed="${bucket.key === selectedChartKey}"><span class="chart-bar-track"><span class="chart-bar-fill" style="--bar-height:${height}%"></span></span><span class="chart-bar-label">${escape(label)}</span></button>`;
+    }).join('');
+    const selected = series.find(bucket => bucket.key === selectedChartKey);
+    $('sales-chart-detail').innerHTML = selected
+      ? `${escape(chartLabel(selected.key, chartPeriod, true))}: <strong>${rupiah(selected.revenue)}</strong> · ${selected.orders} pesanan lunas`
+      : 'Belum ada data penjualan.';
   }
   async function refresh(quiet = false) {
     if (!session) return;
@@ -119,6 +151,19 @@
   $('login-form').addEventListener('submit', login);
   $('logout').addEventListener('click', logout);
   $('refresh').addEventListener('click', () => refresh());
+  document.querySelector('.chart-periods').addEventListener('click', event => {
+    const button = event.target.closest('button[data-period]');
+    if (!button) return;
+    chartPeriod = button.dataset.period;
+    selectedChartKey = null;
+    renderChart();
+  });
+  $('sales-chart-bars').addEventListener('click', event => {
+    const button = event.target.closest('button[data-key]');
+    if (!button) return;
+    selectedChartKey = button.dataset.key;
+    renderChart();
+  });
   $('order-list').addEventListener('click', act);
   $('order-list').addEventListener('change', upload);
   if (session && api && supa && anon) { showLoggedIn(true); refresh(); }
