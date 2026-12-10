@@ -1,6 +1,6 @@
 # Loka Palace: checkout, QRIS, dan kasir
 
-Checkout QRIS manual aktif di https://haiaster.github.io/loka-palace-menu/ dan kasir dapat masuk melalui https://haiaster.github.io/loka-palace-menu/pos.html. Proyek Supabase `ijwfxaogsfecimfvwhbl`, akun kasir, migrasi database, fungsi `payments`, dan `POS_ADMIN_USER_ID` sudah disiapkan. Uji transaksi nyata, cetak fisik, dan tampilan ponsel masih diperlukan sebelum dipakai penuh di kafe.
+Kode di cabang `qris-checkout` **belum aktif pada website publik**. Proyek Supabase `ijwfxaogsfecimfvwhbl`, akun kasir, migrasi database, fungsi `payments`, dan `POS_ADMIN_USER_ID` sudah disiapkan. Konfigurasi frontend di `assets/payment-config.js` hanya ada pada cabang ini. Uji QRIS merchant, cetak fisik, dan tampilan ponsel masih diperlukan sebelum website publik diubah.
 
 ## Alur yang sudah dibuat
 
@@ -18,10 +18,10 @@ Checkout QRIS manual aktif di https://haiaster.github.io/loka-palace-menu/ dan k
 1. **Selesai:** Proyek Supabase dibuat dan migrasi `supabase/migrations/202612080001_orders.sql` dijalankan. Tabel memakai RLS tertutup dan bucket QRIS bersifat privat.
 2. **Selesai:** Akun kasir `lokapalace1@gmail.com` dibuat oleh pemilik akun. `POS_ADMIN_USER_ID` sudah diisi dengan User ID akun tersebut. Pemilik akun menyimpan kata sandinya sendiri. Bila kasir berganti, kelola akses di dashboard Supabase.
 3. **Selesai:** Edge Function `payments` sudah dideploy dengan `verify_jwt=false`; fungsi sendiri memeriksa JWT akun kasir pada semua rute POS. `SITE_ORIGIN=https://haiaster.github.io` sudah dikembalikan setelah uji UI lokal, dan origin localhost kembali ditolak. Supabase otomatis menyediakan `SUPABASE_URL` dan secret server untuk fungsi. **Jangan taruh secret server atau kata sandi di repository.**
-4. **Selesai:** URL fungsi, URL Supabase, dan publishable key sudah diisi di `assets/payment-config.js`. Key ini memang boleh berada di frontend; secret server tidak boleh.
-5. **Sebagian selesai:** Pesanan Batas Senja Cold Rp25.000 berhasil dibuat melalui API dan receipt lokal; endpoint kasir menolak akses tanpa login. Setelah pemilik akun masuk, POS `pos.html` menampilkan dua pesanan percobaan dengan item dan jumlah yang sama. Satu pesanan percobaan berhasil dipindah ke status menunggu tunai; keduanya tetap belum dibayar. QRIS statis dari pemilik kafe telah ditambahkan tanpa mengubah gambar aslinya. Sebelum digunakan untuk transaksi kafe, uji pemindaian QR dari receipt, transaksi nyata, pencocokan di riwayat merchant, konfirmasi kasir, cetak fisik, dan tampilan ponsel.
+4. **Selesai di cabang `qris-checkout`:** URL fungsi, URL Supabase, dan publishable key sudah diisi di `assets/payment-config.js`. Key ini memang boleh berada di frontend; secret server tidak boleh.
+5. **Sebagian selesai:** Pesanan Batas Senja Cold Rp25.000 berhasil dibuat melalui API dan receipt lokal; endpoint kasir menolak akses tanpa login. Setelah pemilik akun masuk, POS `pos.html` menampilkan dua pesanan percobaan dengan item dan jumlah yang sama. Satu pesanan percobaan berhasil dipindah ke status menunggu tunai; keduanya tetap belum dibayar. QRIS statis dari pemilik kafe telah ditambahkan ke salinan cabang. Masih perlu uji pemindaian QR dari receipt, transaksi nyata, pencocokan di riwayat merchant, konfirmasi kasir, ringkasan omzet di Supabase, cetak fisik, dan tampilan ponsel sebelum memublikasikan ke situs utama.
 
-Kasir membuka `pos.html` dari situs yang sama. Halaman itu memakai Supabase Auth email/kata sandi. Database tidak dapat dibaca langsung oleh pengunjung; semua akses pesanan lewat fungsi. QRIS statis berada di aset publik agar pelanggan bisa memindainya; akses POS dan data pesanan tetap memerlukan akun kasir.
+Kasir membuka `pos.html` dari situs yang sama. Halaman itu memakai Supabase Auth email/kata sandi. Database tidak dapat dibaca langsung oleh pengunjung; semua akses pesanan lewat fungsi. Gambar QRIS disimpan privat dan hanya disajikan melalui URL pesanan acak.
 
 ## Mengaktifkan GoBiz otomatis nanti
 
