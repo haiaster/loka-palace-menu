@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Kasir · Loka Palace</title>
+  <link rel="icon" href="assets/loka-logo.jpeg">
+  <link rel="stylesheet" href="assets/pos.css">
+</head>
+<body>
+  <header class="pos-header"><img src="assets/loka-logo.jpeg" alt=""><div><small>LOKA PALACE</small><h1>Kasir</h1></div><button id="logout" type="button" hidden>Keluar</button></header>
+  <main>
+    <p id="notice" role="status"></p>
+    <section id="login-panel" class="login-panel">
+      <h2>Masuk ke POS</h2>
+      <p>Hanya akun kasir yang ditunjuk dapat melihat pesanan dan mengonfirmasi pembayaran.</p>
+      <form id="login-form"><label>Email<input id="email" type="email" autocomplete="username" required></label><label>Kata sandi<input id="password" type="password" autocomplete="current-password" required></label><button type="submit">Masuk</button></form>
+    </section>
+    <section id="orders-panel" hidden>
+      <section class="sales-panel" aria-labelledby="sales-title">
+        <div class="toolbar"><h2 id="sales-title">Ringkasan penjualan</h2><span id="sales-period">WIB</span></div>
+        <div class="sales-cards">
+          <article><span>Hari ini</span><strong id="sales-today">Rp 0</strong><small id="sales-today-count">0 pesanan lunas</small></article>
+          <article><span>Bulan ini</span><strong id="sales-month">Rp 0</strong><small id="sales-month-count">0 pesanan lunas</small></article>
+          <article><span>Total pendapatan</span><strong id="sales-all">Rp 0</strong><small id="sales-all-count">Omzet seluruh pesanan lunas</small></article>
+        </div>
+        <h3>Paling laris bulan ini</h3><ol id="sales-top"><li>Belum ada penjualan bulan ini.</li></ol>
+        <p id="sales-warning" class="sales-warning" hidden></p>
+        <p class="sales-note">Angka di atas adalah omzet dari pesanan yang telah dikonfirmasi lunas. Laba bersih memerlukan data biaya.</p>
+      </section>
+      <div class="toolbar"><h2>Pesanan masuk</h2><button id="refresh" type="button">Perbarui</button></div>
+      <p class="help">QRIS statis: cocokkan nominal dan transaksi di aplikasi GoPay Merchant sebelum menekan “Konfirmasi QRIS”. Tunai: terima uangnya dahulu sebelum konfirmasi.</p>
+      <div id="order-list" class="order-list"></div>
+    </section>
+  </main>
+  <div id="print-area" hidden></div>
+  <script src="assets/payment-config.js"></script>
+  <script src="assets/pos.js"></script>
+</body>
+</html>

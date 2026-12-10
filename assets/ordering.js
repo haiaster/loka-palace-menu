@@ -16,10 +16,15 @@
   const asset = filename => `assets/${encodeURIComponent(filename)}`;
   const readStore = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
   const writeStore = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
+  const paymentApi = String(window.LOKA_PAYMENT_API_BASE || '').replace(/\/$/, '');
+  const merchantQrImage = String(window.LOKA_MERCHANT_QR_IMAGE || '');
   let cart = [];
   let lastReceipt = readStore('loka-palace-last-receipt', null);
+  let pendingOrder = readStore('loka-palace-pending-order', null);
   let receiptView = false;
   let toastTimer;
+  let paymentTimer;
+  let paymentBusy = false;
 
   function register(item, section) {
     const id = `${section}-${products.size}`;
@@ -132,14 +137,102 @@
   }
 
   function renderCart() {
+    clearInterval(paymentTimer);
     receiptView = false;
     cartDialog.classList.remove('is-receipt');
     cartTitle.textContent = 'Keranjang';
     if (!cart.length) {
-      cartContent.innerHTML = `<div class="cart-empty">Keranjang masih kosong. Pilih minuman dari menu dulu.</div>${lastReceipt ? '<button type="button" class="cart-secondary" data-cart-action="last-receipt">Lihat receipt terakhir</button>' : ''}`;
+      cartContent.innerHTML = `<div class="cart-empty">Keranjang masih kosong. Pilih minuman dari menu dulu.</div>${paymentApi && pendingOrder ? '<button type="button" class="cart-primary" data-cart-action="continue-payment">Lihat pesanan aktif</button>' : ''}${lastReceipt ? '<button type="button" class="cart-secondary" data-cart-action="last-receipt">Lihat receipt terakhir</button>' : ''}`;
       return;
     }
-    cartContent.innerHTML = `<div class="cart-body">${cart.map(line => lineHTML(line, true)).join('')}</div><div class="cart-summary"><span>Total</span><strong>${money(total(cart))}</strong></div><button type="button" class="cart-primary" data-cart-action="checkout">Checkout & buat receipt</button><p class="receipt-note">Receipt ini dapat ditunjukkan ke kasir. Pembayaran dilakukan di tempat.</p>`;
+    const checkout = paymentApi
+      ? `<button type="button" class="cart-primary" data-cart-action="${pendingOrder ? 'continue-payment' : 'checkout'}">${pendingOrder ? 'Lihat pesanan aktif' : 'Lihat receipt pesanan'}</button><p class="receipt-note">QRIS dan pilihan tunai tampil pada receipt pesanan.</p>`
+      : '<button type="button" class="cart-primary" data-cart-action="checkout">Checkout & buat receipt</button><p class="receipt-note">Receipt ini dapat ditunjukkan ke kasir. Pembayaran dilakukan di tempat.</p>';
+    cartContent.innerHTML = `<div class="cart-body">${cart.map(line => lineHTML(line, true)).join('')}</div><div class="cart-summary"><span>Total</span><strong>${money(total(cart))}</strong></div>${checkout}`;
+  }
+
+  function consumePaidLines(lines) {
+    for (const paid of lines) {
+      const line = cart.find(item => item.productId === paid.productId && item.variantIndex === paid.variantIndex);
+      if (line) line.qty -= paid.qty;
+    }
+    cart = cart.filter(line => line.qty > 0);
+    saveCart();
+  }
+
+  async function checkPayment() {
+    if (!pendingOrder || paymentBusy) return;
+    paymentBusy = true;
+    try {
+      const response = await fetch(`${paymentApi}/orders/${encodeURIComponent(pendingOrder.id)}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error('Status belum dapat dicek.');
+      const result = await response.json();
+      if (['paid_qris', 'paid_qris_manual', 'paid_cash', 'double_paid'].includes(result.status)) {
+        clearInterval(paymentTimer);
+        const paidOrder = pendingOrder;
+        pendingOrder = null;
+        writeStore('loka-palace-pending-order', null);
+        consumePaidLines(paidOrder.lines);
+        lastReceipt = { number: result.id, time: new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(result.paidAt || Date.now())), lines: paidOrder.lines, status: result.status };
+        writeStore('loka-palace-last-receipt', lastReceipt);
+        renderReceipt(lastReceipt);
+      } else if (result.status === 'expired') {
+        clearInterval(paymentTimer);
+        pendingOrder = null;
+        writeStore('loka-palace-pending-order', null);
+        renderCart();
+        notify('QRIS sudah tidak berlaku. Silakan coba lagi.');
+      } else if (result.status !== pendingOrder.status || result.qrUrl !== pendingOrder.qrUrl) {
+        pendingOrder = { ...pendingOrder, ...result };
+        writeStore('loka-palace-pending-order', pendingOrder);
+        if (receiptView) renderReceipt(lastReceipt);
+      }
+    } catch {
+      const status = cartContent.querySelector('.payment-status');
+      if (status) status.textContent = 'Koneksi terputus. Status pembayaran belum terkonfirmasi.';
+    } finally { paymentBusy = false; }
+  }
+
+  function startPaymentPoll() {
+    clearInterval(paymentTimer);
+    checkPayment();
+    paymentTimer = setInterval(() => { if (!document.hidden && cartDialog.open) checkPayment(); }, 5000);
+  }
+
+  async function beginPayment() {
+    if (paymentBusy || !lastReceipt?.lines?.length) return;
+    paymentBusy = true;
+    let alreadyPaid = false;
+    try {
+      const lines = lastReceipt.lines.map(line => ({ ...line }));
+      const response = await fetch(`${paymentApi}/orders`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lines, checkoutToken:lastReceipt.checkoutToken }) });
+      const order = await response.json();
+      if (!response.ok || !['creating', 'pending_qris', 'awaiting_qris_manual', 'payment_error', 'paid_qris', 'paid_qris_manual', 'paid_cash', 'double_paid'].includes(order.status)) throw new Error(order.error || 'Pesanan belum dapat dibuat.');
+      alreadyPaid = ['paid_qris', 'paid_qris_manual', 'paid_cash', 'double_paid'].includes(order.status);
+      pendingOrder = { ...order, lines };
+      writeStore('loka-palace-pending-order', pendingOrder);
+      lastReceipt.number = order.id;
+      writeStore('loka-palace-last-receipt', lastReceipt);
+      renderReceipt(lastReceipt);
+      startPaymentPoll();
+    } catch (error) {
+      notify(error.message || 'Pesanan belum dapat dibuat.');
+      if (receiptView) renderReceipt(lastReceipt);
+    } finally { paymentBusy = false; if (alreadyPaid) checkPayment(); }
+  }
+
+  async function chooseCash() {
+    if (!pendingOrder || paymentBusy) return;
+    paymentBusy = true;
+    try {
+      const response = await fetch(`${paymentApi}/orders/${encodeURIComponent(pendingOrder.id)}/cash`, { method: 'POST' });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Pilihan tunai belum tersimpan.');
+      pendingOrder = { ...pendingOrder, ...result };
+      writeStore('loka-palace-pending-order', pendingOrder);
+      renderReceipt(lastReceipt);
+    } catch (error) { notify(error.message || 'Pilihan tunai belum tersimpan.'); }
+    finally { paymentBusy = false; }
   }
 
   function renderReceipt(receipt) {
@@ -151,28 +244,49 @@
       const variant = product.variants[line.variantIndex];
       return `${line.qty}x ${product.name} ${variant.label} — ${money(variant.price * line.qty)}`;
     }).join('\n');
-    const message = `Halo Loka Palace, saya ingin memesan:\n${orderLines}\nTotal: ${money(total(receipt.lines))}\nNo. receipt: ${receipt.number}`;
+    const status = pendingOrder?.status || receipt.status;
+    const paid = ['paid_qris', 'paid_qris_manual', 'paid_cash', 'double_paid'].includes(status);
+    const message = `Halo Loka Palace, saya ingin memesan:\n${orderLines}\nTotal: ${money(total(receipt.lines))}\nNo. receipt: ${receipt.number}${paid ? '\nStatus: lunas' : ''}`;
     const whatsappUrl = `https://wa.me/6285311979470?text=${encodeURIComponent(message)}`;
-    cartContent.innerHTML = `<div class="receipt-details"><span>${safe(receipt.number)}</span><span>${safe(receipt.time)}</span></div><div class="cart-body">${receipt.lines.map(line => lineHTML(line, false)).join('')}</div><div class="cart-summary"><span>Total</span><strong>${money(total(receipt.lines))}</strong></div><p class="receipt-note">Belum dibayar · Kirim pesanan via WhatsApp atau tunjukkan receipt ini ke kasir.</p><a class="cart-primary" href="${whatsappUrl}" target="_blank" rel="noopener noreferrer">Kirim pesanan via WhatsApp ↗</a><button type="button" class="cart-secondary" data-cart-action="print">Cetak receipt</button><button type="button" class="cart-secondary" data-cart-action="back">Kembali ke keranjang</button>`;
+    const qrSource = ['pending_qris', 'awaiting_qris_manual'].includes(pendingOrder?.status) && pendingOrder.qrUrl
+      ? `${paymentApi}${pendingOrder.qrUrl}`
+      : pendingOrder?.status === 'awaiting_qris_manual' && merchantQrImage ? merchantQrImage : '';
+    const staticQr = qrSource === merchantQrImage;
+    const qrImage = qrSource ? staticQr
+      ? `<div class="payment-qr"><div class="payment-qr-crop"><img src="${safe(qrSource)}" alt="QRIS statis GoPay Merchant haiaster" width="738" height="1600"></div></div>`
+      : `<div class="payment-qr"><img src="${safe(qrSource)}" alt="QRIS Loka Palace" width="256" height="256"></div>` : '';
+    const qrisPanel = pendingOrder && ['pending_qris', 'awaiting_qris_manual'].includes(status)
+      ? `<div class="payment-status" role="status">${status === 'pending_qris' ? 'Menunggu pembayaran QRIS…' : 'QRIS GoPay Merchant · menunggu konfirmasi kasir'}</div>${qrImage}<p class="receipt-note">${status === 'pending_qris' ? 'Scan QRIS ini. Status akan diperiksa otomatis.' : staticQr ? `Scan QRIS, lalu masukkan tepat ${money(total(receipt.lines))} di aplikasi pembayaran. Tunjukkan receipt ke kasir; status lunas setelah kasir mencocokkan transaksi di GoPay Merchant.` : pendingOrder.qrUrl ? 'Scan QRIS sesuai total pesanan. Kasir akan memverifikasi transaksi di GoPay Merchant.' : 'QRIS belum tersedia. Hubungi kasir.'}</p><button type="button" class="cart-secondary" data-cart-action="check-payment">Perbarui status</button>` : '';
+    const cashButton = pendingOrder && ['pending_qris', 'awaiting_qris_manual', 'payment_error'].includes(status)
+      ? '<button type="button" class="cart-secondary" data-cart-action="cash">Bayar tunai di kasir</button>' : '';
+    const receiptStatus = paid ? (status === 'double_paid' ? 'Perlu bantuan kasir: kemungkinan pembayaran ganda.' : status === 'paid_cash' ? 'Lunas tunai · Tunjukkan receipt ini ke kasir.' : 'Lunas via QRIS · Tunjukkan receipt ini ke kasir.') : status === 'awaiting_cash' ? 'Menunggu pembayaran tunai di kasir.' : paymentApi ? pendingOrder ? 'Belum dibayar.' : 'Menyiapkan pesanan dan QRIS…' : 'Belum dibayar · Kirim pesanan via WhatsApp atau tunjukkan receipt ini ke kasir.';
+    const whatsappButton = !paymentApi ? `<a class="cart-primary" href="${whatsappUrl}" target="_blank" rel="noopener noreferrer">Kirim pesanan via WhatsApp ↗</a>` : '';
+    const retryButton = paymentApi && !pendingOrder && !paid ? '<button type="button" class="cart-primary" data-cart-action="retry-order">Coba sambungkan pesanan</button>' : '';
+    cartContent.innerHTML = `<div class="receipt-details"><span>${safe(receipt.number)}</span><span>${safe(receipt.time)}</span></div><div class="cart-body">${receipt.lines.map(line => lineHTML(line, false)).join('')}</div><div class="cart-summary"><span>Total</span><strong>${money(total(receipt.lines))}</strong></div><p class="receipt-note">${receiptStatus}</p>${qrisPanel}${cashButton}${retryButton}${whatsappButton}<button type="button" class="cart-secondary" data-cart-action="print">Cetak receipt</button><button type="button" class="cart-secondary" data-cart-action="back">Kembali ke keranjang</button>`;
   }
 
-  const openCart = () => { renderCart(); cartDialog.showModal(); };
+  const openCart = () => { if (paymentApi && pendingOrder && lastReceipt) { renderReceipt(lastReceipt); startPaymentPoll(); } else renderCart(); cartDialog.showModal(); };
   cartButton.addEventListener('click', openCart);
   cartDock.addEventListener('click', openCart);
   cartDialog.querySelector('.cart-close').addEventListener('click', () => cartDialog.close());
+  cartDialog.addEventListener('close', () => clearInterval(paymentTimer));
   cartDialog.addEventListener('click', event => { if (event.target === cartDialog) cartDialog.close(); });
   cartDialog.addEventListener('click', event => {
     const button = event.target.closest('[data-cart-action]');
     if (!button) return;
     const action = button.dataset.cartAction;
+    if (action === 'continue-payment' && pendingOrder && lastReceipt) { renderReceipt(lastReceipt); startPaymentPoll(); return; }
+    if (action === 'check-payment') { checkPayment(); return; }
+    if (action === 'retry-order') { beginPayment(); return; }
+    if (action === 'cash') { chooseCash(); return; }
     if (action === 'checkout') {
       if (!cart.length) return;
       const now = new Date();
-      lastReceipt = { number: `LP-${Date.now().toString().slice(-8)}`, time: new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(now), lines: cart.map(line => ({ ...line })) };
+      lastReceipt = { number: `LP-${Date.now().toString().slice(-8)}`, checkoutToken:crypto.randomUUID(), time: new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(now), lines: cart.map(line => ({ ...line })), status: 'unpaid' };
       writeStore('loka-palace-last-receipt', lastReceipt);
-      cart = [];
-      saveCart();
+      if (!paymentApi) { cart = []; saveCart(); }
       renderReceipt(lastReceipt);
+      if (paymentApi) beginPayment();
       return;
     }
     if (action === 'last-receipt' && lastReceipt) { renderReceipt(lastReceipt); return; }

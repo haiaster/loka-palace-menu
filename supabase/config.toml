@@ -1,0 +1,4 @@
+project_id = "loka-palace"
+
+[functions.payments]
+verify_jwt = false
