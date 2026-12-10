@@ -262,7 +262,7 @@
     const receiptStatus = paid ? (status === 'double_paid' ? 'Perlu bantuan kasir: kemungkinan pembayaran ganda.' : status === 'paid_cash' ? 'Lunas tunai · Tunjukkan receipt ini ke kasir.' : 'Lunas via QRIS · Tunjukkan receipt ini ke kasir.') : status === 'awaiting_cash' ? 'Menunggu pembayaran tunai di kasir.' : paymentApi ? pendingOrder ? 'Belum dibayar.' : 'Menyiapkan pesanan dan QRIS…' : 'Belum dibayar · Kirim pesanan via WhatsApp atau tunjukkan receipt ini ke kasir.';
     const whatsappButton = !paymentApi ? `<a class="cart-primary" href="${whatsappUrl}" target="_blank" rel="noopener noreferrer">Kirim pesanan via WhatsApp ↗</a>` : '';
     const retryButton = paymentApi && !pendingOrder && !paid ? '<button type="button" class="cart-primary" data-cart-action="retry-order">Coba sambungkan pesanan</button>' : '';
-    cartContent.innerHTML = `<div class="receipt-details"><span>${safe(receipt.number)}</span><span>${safe(receipt.time)}</span></div><div class="cart-body">${receipt.lines.map(line => lineHTML(line, false)).join('')}</div><div class="cart-summary"><span>Total</span><strong>${money(total(receipt.lines))}</strong></div><p class="receipt-note">${receiptStatus}</p>${qrisPanel}${cashButton}${retryButton}${whatsappButton}<button type="button" class="cart-secondary" data-cart-action="print">Cetak receipt</button><button type="button" class="cart-secondary" data-cart-action="back">Kembali ke keranjang</button>`;
+    cartContent.innerHTML = `<div class="receipt-details"><span>${safe(receipt.number)}</span><span>${safe(receipt.time)}</span></div><div class="cart-body">${receipt.lines.map(line => lineHTML(line, false)).join('')}</div><div class="cart-summary"><span>Total</span><strong>${money(total(receipt.lines))}</strong></div><p class="receipt-note">${receiptStatus}</p>${qrisPanel}${cashButton}${retryButton}${whatsappButton}<button type="button" class="cart-secondary" data-cart-action="back">Kembali ke keranjang</button>`;
   }
 
   const openCart = () => { if (paymentApi && pendingOrder && lastReceipt) { renderReceipt(lastReceipt); startPaymentPoll(); } else renderCart(); cartDialog.showModal(); };
@@ -291,7 +291,6 @@
     }
     if (action === 'last-receipt' && lastReceipt) { renderReceipt(lastReceipt); return; }
     if (action === 'back') { renderCart(); return; }
-    if (action === 'print') { window.print(); return; }
     if (action === 'increase' || action === 'decrease') {
       const [productId, variantIndex] = button.dataset.key.split('|');
       const line = cart.find(item => item.productId === productId && item.variantIndex === Number(variantIndex));

@@ -205,7 +205,7 @@
     if(reduce){finish()}else{sequence.forEach(([,file])=>{const im=new Image();im.src='assets/'+encodeURIComponent(file)});const timer=setInterval(()=>{step++;if(step>=sequence.length){clearInterval(timer);finish();return}cup.style.animation='none';void cup.offsetWidth;cup.src='assets/'+encodeURIComponent(sequence[step][1]);cup.style.animation='';caption.textContent=sequence[step][0]},230)}
   </script>
   <script src="assets/payment-config.js?v=qris-20261210"></script>
-  <script src="assets/ordering.js?v=qris-20261210"></script>
+  <script src="assets/ordering.js?v=receipt-20261210"></script>
 </body>
 </html>
 
