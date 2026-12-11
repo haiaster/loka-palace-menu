@@ -5,6 +5,11 @@
   const anon = String(window.LOKA_SUPABASE_ANON_KEY || '');
   const rupiah = value => new Intl.NumberFormat('id-ID', { style:'currency', currency:'IDR', maximumFractionDigits:0 }).format(value);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const customerLine = order => {
+    const name = String(order.customer_name ?? '').trim() || 'Nama pemesan belum tercatat';
+    const table = String(order.table_number ?? '').trim();
+    return `${name} • ${table ? `Meja ${table}` : 'Meja belum tercatat'}`;
+  };
   const labels = { creating:'Menyiapkan', pending_qris:'Menunggu QRIS', awaiting_qris_manual:'QRIS manual', awaiting_cash:'Menunggu tunai', paid_qris:'Lunas QRIS', paid_qris_manual:'Lunas QRIS', paid_cash:'Lunas tunai', double_paid:'Periksa pembayaran ganda', payment_error:'QRIS gagal', expired:'Kedaluwarsa' };
   let session = null;
   try { session = JSON.parse(sessionStorage.getItem('loka-pos-session') || 'null'); } catch {}
@@ -68,7 +73,7 @@
       const paid = ['paid_qris','paid_qris_manual','paid_cash'].includes(order.status);
       const lines = Array.isArray(order.lines) ? order.lines : [];
       const actions = order.status === 'awaiting_cash' ? `<button data-action="confirm-cash" data-id="${escape(order.id)}">Konfirmasi tunai</button>` : order.status === 'awaiting_qris_manual' ? `<button data-action="confirm-qris" data-id="${escape(order.id)}">Konfirmasi QRIS</button>` : '';
-      return `<article class="order-card"><header><div><strong>${escape(order.id.slice(0,11))}</strong><div class="order-id">${escape(order.id)}</div></div><span class="status">${escape(labels[order.status] || order.status)}</span></header><time>${new Date(order.created_at).toLocaleString('id-ID')}</time><p class="customer-meta">${escape(order.customer_name || 'Nama belum diisi')} · Meja ${escape(order.table_number || '—')}</p><ul>${lines.map(line => `<li>${escape(line.qty)}× ${escape(line.name)} ${escape(line.variant)} · ${rupiah(line.unitPrice * line.qty)}</li>`).join('')}</ul><div class="total"><span>Total</span><strong>${rupiah(order.amount)}</strong></div><div class="actions">${actions}${order.status === 'pending_qris' ? `<button class="secondary" data-action="sync" data-id="${escape(order.id)}">Cek GoBiz</button>` : ''}${paid ? `<button class="secondary" data-action="print" data-id="${escape(order.id)}">Cetak tiket</button>` : ''}</div></article>`;
+      return `<article class="order-card"><header><div><strong>${escape(order.id.slice(0,11))}</strong><div class="order-id">${escape(customerLine(order))}</div></div><span class="status">${escape(labels[order.status] || order.status)}</span></header><time>${new Date(order.created_at).toLocaleString('id-ID')}</time><ul>${lines.map(line => `<li>${escape(line.qty)}× ${escape(line.name)} ${escape(line.variant)} · ${rupiah(line.unitPrice * line.qty)}</li>`).join('')}</ul><div class="total"><span>Total</span><strong>${rupiah(order.amount)}</strong></div><div class="actions">${actions}${order.status === 'pending_qris' ? `<button class="secondary" data-action="sync" data-id="${escape(order.id)}">Cek GoBiz</button>` : ''}${paid ? `<button class="secondary" data-action="print" data-id="${escape(order.id)}">Cetak tiket</button>` : ''}</div></article>`;
     }).join('') : '<p>Belum ada pesanan pada tanggal ini.</p>';
   }
   const render = () => renderOrders('order-list', orders);
@@ -168,7 +173,7 @@
   }
   function printOrder(order) {
     const lines = order.lines.map(line => `<div class="line"><span>${escape(line.qty)}× ${escape(line.name)} ${escape(line.variant)}</span><span>${rupiah(line.unitPrice * line.qty)}</span></div>`).join('');
-    $('print-area').innerHTML = `<h1>LOKA PALACE</h1><p class="center">Tiket pesanan</p><hr><p>${escape(order.id)}<br>${new Date(order.created_at).toLocaleString('id-ID')}<br>${escape(labels[order.status])}<br>Nama: ${escape(order.customer_name || '—')}<br>Meja: ${escape(order.table_number || '—')}</p>${lines}<div class="line"><strong>Total</strong><strong>${rupiah(order.amount)}</strong></div><p class="center">Terima kasih ♡</p>`;
+    $('print-area').innerHTML = `<h1>LOKA PALACE</h1><p class="center">Tiket pesanan</p><hr><p><strong>${escape(order.id.slice(0,11))}</strong><br>${escape(customerLine(order))}<br>${new Date(order.created_at).toLocaleString('id-ID')}<br>${escape(labels[order.status])}</p>${lines}<div class="line"><strong>Total</strong><strong>${rupiah(order.amount)}</strong></div><p class="center">Terima kasih ♡</p>`;
     window.print();
   }
   function logout() { session = null; sessionStorage.removeItem('loka-pos-session'); showLoggedIn(false); orders = []; archivedOrders = []; $('order-list').replaceChildren(); $('receipt-list').replaceChildren(); $('product-list').replaceChildren(); notice('Sesi kasir ditutup.'); }
