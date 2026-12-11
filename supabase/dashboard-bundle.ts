@@ -153,6 +153,8 @@ const publicOrder = row => ({
   status: row.status,
   amount: row.amount,
   lines: row.lines,
+  customerName: row.customer_name || '',
+  tableNumber: row.table_number || '',
   createdAt: row.created_at,
   paidAt: row.paid_at,
   qrUrl: ['pending_qris', 'awaiting_qris_manual'].includes(row.status) && row.qr_url ? `/orders/${row.id}/qr` : null
@@ -245,21 +247,27 @@ function makeHandler({ store, provider, authorize, siteOrigin, notificationSecre
     if (Number(request.headers.get('content-length') || 0) > 8192) return json({ error: 'Pesanan terlalu besar.' }, 413);
     let priced;
     let checkoutToken;
+    let customerName;
+    let tableNumber;
     try {
       const input = await request.json();
       const extra = Object.fromEntries((await store.listProducts?.() || []).map(row => [row.id, { name:row.name, variants:row.variants }]));
       priced = priceOrder(input.lines, extra);
+      customerName = String(input.customerName || '').trim();
+      tableNumber = String(input.tableNumber || '').trim();
+      if ((customerName || tableNumber) && (!customerName || customerName.length > 60 || /[\x00-\x1f\x7f<>]/.test(customerName) || !/^[\p{L}\p{N} -]{1,12}$/u.test(tableNumber)))
+        throw new Error('Isi nama pemesan dan nomor meja yang valid.');
       checkoutToken = input.checkoutToken || crypto.randomUUID();
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(checkoutToken)) throw new Error('Identitas checkout tidak valid.');
     }
     catch (error) { return json({ error: error.message || 'Pesanan tidak valid.' }, 400); }
-    const sameOrder = row => row.amount === priced.amount && Array.isArray(row.lines) && row.lines.length === priced.lines.length && row.lines.every((line, index) =>
+    const sameOrder = row => row.amount === priced.amount && (row.customer_name || '') === customerName && (row.table_number || '') === tableNumber && Array.isArray(row.lines) && row.lines.length === priced.lines.length && row.lines.every((line, index) =>
       line.productId === priced.lines[index].productId && line.variantIndex === priced.lines[index].variantIndex && line.qty === priced.lines[index].qty);
     const previous = await store.getByToken(checkoutToken);
     if (previous) return sameOrder(previous)
       ? json(publicOrder(previous)) : json({ error:'Checkout lama tidak cocok dengan keranjang.' }, 409);
     const id = `LP-${crypto.randomUUID()}`;
-    try { await store.insert({ id, checkout_token:checkoutToken, status: provider ? 'creating' : 'awaiting_qris_manual', payment_method: 'qris', amount: priced.amount, lines: priced.lines }); }
+    try { await store.insert({ id, checkout_token:checkoutToken, status: provider ? 'creating' : 'awaiting_qris_manual', payment_method: 'qris', amount: priced.amount, lines: priced.lines, customer_name:customerName || null, table_number:tableNumber || null }); }
     catch (error) {
       const existing = await store.getByToken(checkoutToken);
       if (existing) return sameOrder(existing) ? json(publicOrder(existing)) : json({ error:'Checkout lama tidak cocok dengan keranjang.' }, 409);

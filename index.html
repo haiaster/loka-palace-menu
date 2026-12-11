@@ -56,7 +56,7 @@
     @media(prefers-reduced-motion:reduce){.loader-cup{animation:none}.loader{transition:none}}
   </style>
   <link rel="stylesheet" href="assets/sticker-reference.css">
-  <link rel="stylesheet" href="assets/ordering.css?v=qris-20261210">
+  <link rel="stylesheet" href="assets/ordering.css?v=customer-details-20261211">
   <script src="assets/hero-interaction.js" defer></script>
   <style>
     .mast{position:relative}
@@ -205,7 +205,7 @@
     if(reduce){finish()}else{sequence.forEach(([,file])=>{const im=new Image();im.src='assets/'+encodeURIComponent(file)});const timer=setInterval(()=>{step++;if(step>=sequence.length){clearInterval(timer);finish();return}cup.style.animation='none';void cup.offsetWidth;cup.src='assets/'+encodeURIComponent(sequence[step][1]);cup.style.animation='';caption.textContent=sequence[step][0]},230)}
   </script>
   <script src="assets/payment-config.js?v=qris-loka-20261211"></script>
-  <script src="assets/ordering.js?v=catalog-20261211"></script>
+  <script src="assets/ordering.js?v=customer-details-20261211"></script>
 </body>
 </html>
 

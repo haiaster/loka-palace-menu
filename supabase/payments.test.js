@@ -62,6 +62,20 @@ test('retrying checkout token does not create a second order', async () => {
   assert.equal(changed.status, 409);
 });
 
+test('customer name and table reach the cashier order and cannot change on retry', async () => {
+  const { call, rows } = fixture();
+  const checkoutToken = crypto.randomUUID();
+  const details = { lines, checkoutToken, customerName:'  Astrid  ', tableNumber:' A-01 ' };
+  const first = await call('/orders', 'POST', details);
+  assert.equal(first.status, 201);
+  assert.equal(first.body.customerName, 'Astrid');
+  assert.equal(first.body.tableNumber, 'A-01');
+  assert.equal(rows.get(first.body.id).customer_name, 'Astrid');
+  assert.equal((await call('/pos/orders', 'GET', null, true)).body.orders[0].table_number, 'A-01');
+  assert.equal((await call('/orders', 'POST', { ...details, tableNumber:'B-02' })).status, 409);
+  assert.equal((await call('/orders', 'POST', { lines, customerName:'Astrid', tableNumber:'<script>' })).status, 400);
+});
+
 test('function handles Supabase function-local route paths', async () => {
   const { handler } = fixture();
   const response = await handler(new Request('https://example.supabase.co/orders', {
