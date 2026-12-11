@@ -31,10 +31,10 @@ export const catalog = Object.freeze({
   'special-27': { name: 'Rosella', variants: [['Cold', 20000]] }
 });
 
-export function priceOrder(lines) {
+export function priceOrder(lines, extraCatalog = {}) {
   if (!Array.isArray(lines) || lines.length < 1 || lines.length > 30) throw new Error('Keranjang tidak valid.');
   const priced = lines.map(line => {
-    const product = catalog[line?.productId];
+    const product = catalog[line?.productId] || extraCatalog[line?.productId];
     const variant = product?.variants[line?.variantIndex];
     if (!variant || !Number.isInteger(line.qty) || line.qty < 1 || line.qty > 99) throw new Error('Isi keranjang tidak valid.');
     return { productId: line.productId, variantIndex: line.variantIndex, name: product.name, variant: variant[0], qty: line.qty, unitPrice: variant[1] };

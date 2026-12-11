@@ -9,11 +9,16 @@
   let session = null;
   try { session = JSON.parse(sessionStorage.getItem('loka-pos-session') || 'null'); } catch {}
   let orders = [];
+  let archivedOrders = [];
   let timer;
   let lastSummaryAt = 0;
   let salesCharts = null;
   let chartPeriod = 'daily';
   let selectedChartKey = null;
+  const jakartaDay = value => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone:'Asia/Jakarta', year:'numeric', month:'2-digit', day:'2-digit' }).formatToParts(value).map(part => [part.type, part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  };
   const notice = message => { $('notice').textContent = message; };
   async function ensureToken() {
     if (!session?.refresh_token) throw new Error('Sesi kasir habis. Masuk lagi.');
@@ -36,6 +41,7 @@
     $('login-panel').hidden = yes;
     $('orders-panel').hidden = !yes;
     $('logout').hidden = !yes;
+    $('pos-menu-toggle').hidden = !yes;
     clearInterval(timer);
     if (yes) timer = setInterval(() => { if (!document.hidden) refresh(true); }, 10000);
   }
@@ -53,17 +59,19 @@
       $('password').value = '';
       showLoggedIn(true);
       await refresh();
+      await refreshProducts();
     } catch (error) { notice(error.message); }
     finally { button.disabled = false; }
   }
-  function render() {
-    $('order-list').innerHTML = orders.length ? orders.map(order => {
+  function renderOrders(target, list) {
+    $(target).innerHTML = list.length ? list.map(order => {
       const paid = ['paid_qris','paid_qris_manual','paid_cash'].includes(order.status);
       const lines = Array.isArray(order.lines) ? order.lines : [];
       const actions = order.status === 'awaiting_cash' ? `<button data-action="confirm-cash" data-id="${escape(order.id)}">Konfirmasi tunai</button>` : order.status === 'awaiting_qris_manual' ? `<button data-action="confirm-qris" data-id="${escape(order.id)}">Konfirmasi QRIS</button>` : '';
       return `<article class="order-card"><header><div><strong>${escape(order.id.slice(0,11))}</strong><div class="order-id">${escape(order.id)}</div></div><span class="status">${escape(labels[order.status] || order.status)}</span></header><time>${new Date(order.created_at).toLocaleString('id-ID')}</time><ul>${lines.map(line => `<li>${escape(line.qty)}× ${escape(line.name)} ${escape(line.variant)} · ${rupiah(line.unitPrice * line.qty)}</li>`).join('')}</ul><div class="total"><span>Total</span><strong>${rupiah(order.amount)}</strong></div><div class="actions">${actions}${order.status === 'pending_qris' ? `<button class="secondary" data-action="sync" data-id="${escape(order.id)}">Cek GoBiz</button>` : ''}${paid ? `<button class="secondary" data-action="print" data-id="${escape(order.id)}">Cetak tiket</button>` : ''}</div></article>`;
-    }).join('') : '<p>Belum ada pesanan.</p>';
+    }).join('') : '<p>Belum ada pesanan pada tanggal ini.</p>';
   }
+  const render = () => renderOrders('order-list', orders);
   function renderSummary(summary) {
     $('sales-period').textContent = `${summary.today} · WIB`;
     $('sales-today').textContent = rupiah(summary.todayRevenue);
@@ -75,6 +83,9 @@
     $('sales-top').innerHTML = summary.topProducts.length
       ? summary.topProducts.map(product => `<li><span>${escape(product.name)} <small>${product.qty} gelas</small></span><strong>${rupiah(product.revenue)}</strong></li>`).join('')
       : '<li>Belum ada penjualan bulan ini.</li>';
+    $('sales-top-today').innerHTML = summary.topProductsToday?.length
+      ? summary.topProductsToday.map(product => `<li><span>${escape(product.name)} <small>${product.qty} gelas</small></span><strong>${rupiah(product.revenue)}</strong></li>`).join('')
+      : '<li>Belum ada penjualan hari ini.</li>';
     $('sales-warning').hidden = !summary.unresolvedDoublePayments;
     $('sales-warning').textContent = summary.unresolvedDoublePayments ? `${summary.unresolvedDoublePayments} pembayaran ganda perlu diperiksa; belum dimasukkan ke omzet.` : '';
     salesCharts = summary.charts;
@@ -98,11 +109,11 @@
     });
     $('sales-chart-bars').dataset.period = chartPeriod;
     $('sales-chart-bars').setAttribute('aria-label', `Omzet ${ { daily:'harian', monthly:'bulanan', yearly:'tahunan' }[chartPeriod] }`);
-    $('sales-chart-bars').innerHTML = series.map(bucket => {
-      const label = chartLabel(bucket.key, chartPeriod);
-      const height = Math.round(bucket.revenue / max * 100);
-      return `<button type="button" class="chart-bar" data-key="${escape(bucket.key)}" aria-label="${escape(chartLabel(bucket.key, chartPeriod, true))}: ${escape(rupiah(bucket.revenue))}, ${bucket.orders} pesanan lunas" aria-pressed="${bucket.key === selectedChartKey}"><span class="chart-bar-track"><span class="chart-bar-fill" style="--bar-height:${height}%"></span></span><span class="chart-bar-label">${escape(label)}</span></button>`;
-    }).join('');
+    const points = series.map((bucket, index) => ({
+      ...bucket, x: 5 + index * 90 / Math.max(1, series.length - 1),
+      y: 83 - bucket.revenue / max * 68
+    }));
+    $('sales-chart-bars').innerHTML = `<svg class="chart-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="chart-grid" d="M5 83H95 M5 49H95 M5 15H95"/><polyline points="${points.map(p => `${p.x},${p.y}`).join(' ')}"/></svg>${points.map(bucket => `<button type="button" class="chart-point" style="--x:${bucket.x}%;--point-top:${(bucket.y * 1.85).toFixed(1)}px" data-key="${escape(bucket.key)}" aria-label="${escape(chartLabel(bucket.key, chartPeriod, true))}: ${escape(rupiah(bucket.revenue))}, ${bucket.orders} pesanan lunas" aria-pressed="${bucket.key === selectedChartKey}" title="${escape(rupiah(bucket.revenue))}"></button>`).join('')}<div class="chart-axis" aria-hidden="true">${points.map(bucket => `<span>${escape(chartLabel(bucket.key, chartPeriod))}</span>`).join('')}</div>`;
     const selected = series.find(bucket => bucket.key === selectedChartKey);
     $('sales-chart-detail').innerHTML = selected
       ? `${escape(chartLabel(selected.key, chartPeriod, true))}: <strong>${rupiah(selected.revenue)}</strong> · ${selected.orders} pesanan lunas`
@@ -111,24 +122,37 @@
   async function refresh(quiet = false) {
     if (!session) return;
     try {
-      orders = (await call('/pos/orders')).orders;
+      const today = jakartaDay(new Date());
+      orders = (await call(`/pos/orders?from=${today}&to=${today}`)).orders;
       render();
       if (!quiet || Date.now() - lastSummaryAt > 60000) renderSummary(await call('/pos/summary'));
       if (!quiet) notice(`Diperbarui ${new Date().toLocaleTimeString('id-ID')}`);
     }
     catch (error) { if (error.message.includes('ditolak') || error.message.includes('Sesi kasir habis')) logout(); else if (!quiet) notice(error.message); }
   }
+  async function refreshProducts() {
+    try {
+      const result = await call('/pos/products');
+      $('product-list').innerHTML = result.products?.length ? result.products.map(item =>
+        `<article><img src="${escape(item.imageUrl)}" alt="" loading="lazy"><div><strong>${escape(item.name)}</strong><small>${escape(item.section)} · ${item.variants.map(([label, price]) => `${escape(label)} ${rupiah(price)}`).join(' · ')}</small></div></article>`).join('')
+        : '<p>Belum ada barang tambahan.</p>';
+    } catch (error) { $('product-status').textContent = error.message; }
+  }
   async function act(event) {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
-    const order = orders.find(item => item.id === button.dataset.id);
+    const order = [...orders, ...archivedOrders].find(item => item.id === button.dataset.id);
     if (!order) return;
     if (button.dataset.action === 'print') { printOrder(order); return; }
     const action = button.dataset.action;
     if (action === 'confirm-cash' && !window.confirm(`Uang tunai ${rupiah(order.amount)} sudah diterima untuk ${order.id}?`)) return;
     if (action === 'confirm-qris' && !window.confirm(`Sudah cocokkan transaksi QRIS ${rupiah(order.amount)} dan waktu pembayaran untuk ${order.id} di aplikasi GoPay Merchant?`)) return;
     button.disabled = true;
-    try { await call(`/pos/orders/${encodeURIComponent(order.id)}/${action}`, { method:'POST' }); await refresh(); }
+    try {
+      await call(`/pos/orders/${encodeURIComponent(order.id)}/${action}`, { method:'POST' });
+      await refresh();
+      if (button.closest('#receipt-list')) $('receipt-range-form').requestSubmit();
+    }
     catch (error) { notice(error.message); button.disabled = false; }
   }
   async function upload(event) {
@@ -147,10 +171,42 @@
     $('print-area').innerHTML = `<h1>LOKA PALACE</h1><p class="center">Tiket pesanan</p><hr><p>${escape(order.id)}<br>${new Date(order.created_at).toLocaleString('id-ID')}<br>${escape(labels[order.status])}</p>${lines}<div class="line"><strong>Total</strong><strong>${rupiah(order.amount)}</strong></div><p class="center">Terima kasih ♡</p>`;
     window.print();
   }
-  function logout() { session = null; sessionStorage.removeItem('loka-pos-session'); showLoggedIn(false); orders = []; $('order-list').replaceChildren(); notice('Sesi kasir ditutup.'); }
+  function logout() { session = null; sessionStorage.removeItem('loka-pos-session'); showLoggedIn(false); orders = []; archivedOrders = []; $('order-list').replaceChildren(); $('receipt-list').replaceChildren(); $('product-list').replaceChildren(); notice('Sesi kasir ditutup.'); }
   $('login-form').addEventListener('submit', login);
   $('logout').addEventListener('click', logout);
   $('refresh').addEventListener('click', () => refresh());
+  $('pos-menu-toggle').addEventListener('click', () => {
+    const opening = $('pos-nav').hidden;
+    $('pos-nav').hidden = !opening;
+    $('pos-menu-toggle').setAttribute('aria-expanded', String(opening));
+  });
+  $('pos-nav').addEventListener('click', event => {
+    if (!event.target.closest('a')) return;
+    $('pos-nav').hidden = true;
+    $('pos-menu-toggle').setAttribute('aria-expanded', 'false');
+  });
+  $('receipt-range-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const from = $('receipt-from').value, to = $('receipt-to').value;
+    if (!from || !to || from > to) { $('receipt-range-status').textContent = 'Rentang tanggal tidak valid.'; return; }
+    $('receipt-range-status').textContent = 'Memuat struk…';
+    try {
+      archivedOrders = (await call(`/pos/orders?from=${from}&to=${to}`)).orders;
+      renderOrders('receipt-list', archivedOrders);
+      $('receipt-range-status').textContent = `${archivedOrders.length} struk · ${from} sampai ${to} (WIB)${archivedOrders.length === 500 ? ' · hanya 500 terbaru' : ''}`;
+    } catch (error) { $('receipt-range-status').textContent = error.message; }
+  });
+  $('sales-range-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const from = $('sales-from').value, to = $('sales-to').value;
+    if (!from || !to || from > to) { $('sales-range-result').textContent = 'Rentang tanggal tidak valid.'; return; }
+    $('sales-range-result').textContent = 'Menghitung omzet…';
+    try {
+      const report = await call(`/pos/report?from=${from}&to=${to}`);
+      $('sales-range-result').innerHTML = `${escape(from)}–${escape(to)} · <strong>${rupiah(report.revenue)}</strong> dari ${report.orders} pesanan lunas`;
+      $('sales-range-top').innerHTML = report.topProducts.map(product => `<li><span>${escape(product.name)} <small>${product.qty} gelas</small></span><strong>${rupiah(product.revenue)}</strong></li>`).join('');
+    } catch (error) { $('sales-range-result').textContent = error.message; }
+  });
   document.querySelector('.chart-periods').addEventListener('click', event => {
     const button = event.target.closest('button[data-period]');
     if (!button) return;
@@ -165,7 +221,31 @@
     renderChart();
   });
   $('order-list').addEventListener('click', act);
+  $('receipt-list').addEventListener('click', act);
   $('order-list').addEventListener('change', upload);
-  if (session && api && supa && anon) { showLoggedIn(true); refresh(); }
+  $('receipt-list').addEventListener('change', upload);
+  $('product-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const file = data.get('image');
+    if (!data.get('cold') && !data.get('hot')) { $('product-status').textContent = 'Isi harga Cold atau Hot.'; return; }
+    if (!(file instanceof File) || file.size > 2000000) { $('product-status').textContent = 'Foto maksimal 2 MB.'; return; }
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    $('product-status').textContent = 'Menyimpan barang…';
+    try {
+      const item = await call('/pos/products', { method:'POST', body:data });
+      form.reset();
+      $('product-status').textContent = `${item.name} tersimpan. Muat ulang halaman pelanggan untuk melihatnya.`;
+      await refreshProducts();
+    } catch (error) { $('product-status').textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+  const today = jakartaDay(new Date());
+  const yesterday = new Date(Date.now() - 86400000);
+  $('sales-from').value = $('sales-to').value = today;
+  $('receipt-from').value = $('receipt-to').value = jakartaDay(yesterday);
+  if (session && api && supa && anon) { showLoggedIn(true); refresh(); refreshProducts(); }
   if (!api || !supa || !anon) notice('POS belum dikonfigurasi. Isi URL Supabase, kunci publik, dan alamat fungsi pembayaran setelah proyek dibuat.');
 })();

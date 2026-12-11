@@ -21,6 +21,7 @@ const automated = Boolean(notificationSecret && outletId && clientId && clientSe
 
 const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
 const table = () => supabase.from('loka_orders');
+const productsTable = () => supabase.from('loka_products');
 const checked = ({ data, error }) => { if (error) throw error; return data; };
 const store = {
   async insert(row) { return checked(await table().insert(row).select().single()); },
@@ -31,11 +32,23 @@ const store = {
       .eq('id', id).eq('status', currentStatus).select().maybeSingle());
   },
   async list(limit) { return checked(await table().select('*').order('created_at', { ascending: false }).limit(limit)); },
+  async listByDateRange(start, end, limit) {
+    return checked(await table().select('*').gte('created_at', start).lt('created_at', end)
+      .order('created_at', { ascending: false }).limit(limit));
+  },
   async listSalesPage(offset, limit) {
     return checked(await table().select('status,amount,lines,paid_at')
       .in('status', ['paid_qris', 'paid_qris_manual', 'paid_cash', 'double_paid'])
       .order('paid_at', { ascending: false }).range(offset, offset + limit - 1));
   },
+  async listProducts() { return checked(await productsTable().select('*').eq('active', true).order('created_at', { ascending:false })); },
+  async createProduct(product) { return checked(await productsTable().insert(product).select().single()); },
+  async uploadProductImage(path, file) {
+    const { error } = await supabase.storage.from('loka-products').upload(path, file, { contentType:file.type, upsert:false });
+    if (error) throw error;
+    return supabase.storage.from('loka-products').getPublicUrl(path).data.publicUrl;
+  },
+  productImageUrl(path) { return supabase.storage.from('loka-products').getPublicUrl(path).data.publicUrl; },
   async uploadQr(id, file) {
     const key = `${id}.${file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/webp' ? 'webp' : 'png'}`;
     const { error } = await supabase.storage.from('loka-qris').upload(key, file, { contentType:file.type, upsert:true });

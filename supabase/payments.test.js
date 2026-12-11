@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeHandler } from './functions/payments/handler.js';
-import { summarizeSales } from './functions/payments/sales.js';
+import { summarizeSales, summarizeSalesRange } from './functions/payments/sales.js';
 
 function fixture(provider = null) {
   const rows = new Map();
   const images = new Map();
+  const products = new Map();
   const store = {
     async insert(row) { rows.set(row.id, { ...row, created_at:new Date().toISOString() }); },
     async get(id) { return rows.get(id) || null; },
@@ -18,7 +19,12 @@ function fixture(provider = null) {
       return updated;
     },
     async list() { return [...rows.values()]; },
+    async listByDateRange(start, end, limit) { return [...rows.values()].filter(row => row.created_at >= start && row.created_at < end).slice(0,limit); },
     async listSalesPage(offset, limit) { return [...rows.values()].filter(row => ['paid_qris', 'paid_qris_manual', 'paid_cash', 'double_paid'].includes(row.status)).slice(offset, offset + limit); },
+    async listProducts() { return [...products.values()]; },
+    async createProduct(row) { products.set(row.id, row); return row; },
+    async uploadProductImage() { return 'https://example.supabase.co/photo.png'; },
+    productImageUrl(path) { return `https://example.supabase.co/${path}`; },
     async uploadQr(id, file) { images.set(id, file); return `${id}.png`; },
     async getQrImage(key) { return new Response(images.get(key.slice(0,-4)), { headers:{ 'content-type':'image/png' } }); }
   };
@@ -27,7 +33,7 @@ function fixture(provider = null) {
     const response = await handler(new Request(`https://example.supabase.co/functions/v1/payments${path}`, { method, headers:{ ...(authorized ? { authorization:'Bearer admin' } : {}), ...(body ? { 'content-type':'application/json' } : {}) }, ...(body ? { body:JSON.stringify(body) } : {}) }));
     return { status:response.status, body:response.status === 204 ? null : await response.json() };
   }
-  return { rows, call, handler };
+  return { rows, products, call, handler };
 }
 
 const lines = [{ productId:'signature-0', variantIndex:0, qty:2 }];
@@ -145,4 +151,46 @@ test('sales use Jakarta calendar dates and exclude unpaid and unresolved double 
   assert.equal(summary.charts.daily.length, 7);
   assert.equal(summary.charts.monthly.length, 12);
   assert.equal(summary.charts.yearly.length, 5);
+});
+
+test('cashier date filters use Jakarta days and exclude old receipts from today', async () => {
+  const { rows, call } = fixture();
+  const old = (await call('/orders', 'POST', { lines })).body.id;
+  rows.get(old).created_at = '2026-12-09T16:30:00Z'; // 9 Dec, 23:30 WIB
+  const current = (await call('/orders', 'POST', { lines })).body.id;
+  rows.get(current).created_at = '2026-12-09T17:30:00Z'; // 10 Dec, 00:30 WIB
+  const today = await call('/pos/orders?from=2026-12-10&to=2026-12-10', 'GET', null, true);
+  assert.deepEqual(today.body.orders.map(row => row.id), [current]);
+  const archive = await call('/pos/orders?from=2026-12-09&to=2026-12-09', 'GET', null, true);
+  assert.deepEqual(archive.body.orders.map(row => row.id), [old]);
+  assert.equal((await call('/pos/orders?from=2026-12-11&to=2026-12-10', 'GET', null, true)).status, 400);
+});
+
+test('date range revenue counts only paid orders and ranks products', () => {
+  const rows = [
+    { status:'paid_cash', amount:25000, paid_at:'2026-12-09T17:30:00Z', lines:[{ productId:'a',name:'Senja',qty:1,unitPrice:25000 }] },
+    { status:'paid_qris_manual', amount:50000, paid_at:'2026-12-10T17:30:00Z', lines:[{ productId:'a',name:'Senja',qty:2,unitPrice:25000 }] },
+    { status:'paid_cash', amount:18000, paid_at:'2026-12-11T17:30:00Z', lines:[{ productId:'b',name:'Tea',qty:1,unitPrice:18000 }] },
+    { status:'awaiting_cash', amount:99999, paid_at:null, lines:[] }
+  ];
+  const report = summarizeSalesRange(rows, '2026-12-10', '2026-12-11');
+  assert.equal(report.revenue, 75000);
+  assert.equal(report.orders, 2);
+  assert.equal(report.topProducts[0].qty, 3);
+  assert.equal(report.daily.length, 2);
+});
+
+test('owner can add a product and server prices it for customer checkout', async () => {
+  const { handler, call } = fixture();
+  const form = new FormData();
+  form.set('name', 'Kopi Baru'); form.set('section', 'coffee'); form.set('cold', '29000');
+  form.set('image', new File([new Uint8Array(256)], 'coffee.png', { type:'image/png' }));
+  const path = 'https://example.supabase.co/functions/v1/payments/pos/products';
+  assert.equal((await handler(new Request(path, { method:'POST', body:form }))).status, 401);
+  const response = await handler(new Request(path, { method:'POST', headers:{ authorization:'Bearer admin' }, body:form }));
+  assert.equal(response.status, 201);
+  const product = await response.json();
+  assert.equal((await call('/catalog')).body.products[0].id, product.id);
+  const order = await call('/orders', 'POST', { lines:[{ productId:product.id, variantIndex:0, qty:2, price:1 }] });
+  assert.equal(order.body.amount, 58000);
 });

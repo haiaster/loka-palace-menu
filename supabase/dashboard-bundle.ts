@@ -33,10 +33,10 @@ const catalog = Object.freeze({
   'special-27': { name: 'Rosella', variants: [['Cold', 20000]] }
 });
 
-function priceOrder(lines) {
+function priceOrder(lines, extraCatalog = {}) {
   if (!Array.isArray(lines) || lines.length < 1 || lines.length > 30) throw new Error('Keranjang tidak valid.');
   const priced = lines.map(line => {
-    const product = catalog[line?.productId];
+    const product = catalog[line?.productId] || extraCatalog[line?.productId];
     const variant = product?.variants[line?.variantIndex];
     if (!variant || !Number.isInteger(line.qty) || line.qty < 1 || line.qty > 99) throw new Error('Isi keranjang tidak valid.');
     return { productId: line.productId, variantIndex: line.variantIndex, name: product.name, variant: variant[0], qty: line.qty, unitPrice: variant[1] };
@@ -70,10 +70,11 @@ function summarizeSales(rows, now = new Date()) {
   const result = {
     today, month, todayRevenue: 0, todayOrders: 0,
     monthRevenue: 0, monthOrders: 0, allTimeRevenue: 0, allTimeOrders: 0,
-    topProducts: [], unresolvedDoublePayments: 0,
+    topProducts: [], topProductsToday: [], unresolvedDoublePayments: 0,
     charts: { daily: [], monthly: [], yearly: [] }
   };
   const products = new Map();
+  const productsToday = new Map();
   const bucketTotals = new Map();
   const addToBucket = (key, amount) => {
     const bucket = bucketTotals.get(key) || { revenue: 0, orders: 0 };
@@ -90,23 +91,53 @@ function summarizeSales(rows, now = new Date()) {
     addToBucket(day.slice(0, 4), row.amount);
     result.allTimeRevenue += row.amount;
     result.allTimeOrders++;
-    if (day === today) { result.todayRevenue += row.amount; result.todayOrders++; }
+    if (day === today) {
+      result.todayRevenue += row.amount; result.todayOrders++;
+      for (const line of Array.isArray(row.lines) ? row.lines : []) addProduct(productsToday, line);
+    }
     if (day.slice(0, 7) !== month) continue;
     result.monthRevenue += row.amount;
     result.monthOrders++;
-    for (const line of Array.isArray(row.lines) ? row.lines : []) {
-      const key = String(line.productId || line.name);
-      const qty = Number(line.qty);
-      if (!key || !Number.isSafeInteger(qty) || qty < 1) continue;
-      const product = products.get(key) || { name: String(line.name || key), qty: 0, revenue: 0 };
-      product.qty += qty;
-      product.revenue += Number(line.unitPrice || 0) * qty;
-      products.set(key, product);
-    }
+    for (const line of Array.isArray(row.lines) ? row.lines : []) addProduct(products, line);
   }
-  result.topProducts = [...products.values()].sort((a, b) => b.qty - a.qty || b.revenue - a.revenue || a.name.localeCompare(b.name)).slice(0, 5);
+  result.topProducts = topFive(products);
+  result.topProductsToday = topFive(productsToday);
   const series = keys => keys.map(key => ({ key, revenue: bucketTotals.get(key)?.revenue || 0, orders: bucketTotals.get(key)?.orders || 0 }));
   result.charts = { daily: series(dailyKeys), monthly: series(monthlyKeys), yearly: series(yearlyKeys) };
+  return result;
+}
+
+function addProduct(products, line) {
+  const key = String(line.productId || line.name || '');
+  const qty = Number(line.qty);
+  if (!key || !Number.isSafeInteger(qty) || qty < 1) return;
+  const product = products.get(key) || { name: String(line.name || key), qty: 0, revenue: 0 };
+  product.qty += qty;
+  product.revenue += Number(line.unitPrice || 0) * qty;
+  products.set(key, product);
+}
+
+const topFive = products => [...products.values()]
+  .sort((a, b) => b.qty - a.qty || b.revenue - a.revenue || a.name.localeCompare(b.name)).slice(0, 5);
+
+function summarizeSalesRange(rows, from, to) {
+  const products = new Map();
+  const result = { from, to, revenue: 0, orders: 0, topProducts: [], daily: [] };
+  const days = new Map();
+  for (const row of rows) {
+    if (!paidStatuses.has(row.status) || !row.paid_at || !Number.isSafeInteger(row.amount)) continue;
+    const day = jakartaDay(row.paid_at);
+    if (day < from || day > to) continue;
+    result.revenue += row.amount;
+    result.orders++;
+    const bucket = days.get(day) || { key: day, revenue: 0, orders: 0 };
+    bucket.revenue += row.amount;
+    bucket.orders++;
+    days.set(day, bucket);
+    for (const line of Array.isArray(row.lines) ? row.lines : []) addProduct(products, line);
+  }
+  result.topProducts = topFive(products);
+  result.daily = [...days.values()].sort((a, b) => a.key.localeCompare(b.key));
   return result;
 }
 
@@ -138,7 +169,40 @@ async function verifyNotification(raw, signature, secret) {
 }
 
 function makeHandler({ store, provider, authorize, siteOrigin, notificationSecret }) {
-  async function salesSummary() {
+  const publicProduct = row => ({ id:row.id, section:row.section, name:row.name,
+    variants:row.variants, imageUrl:store.productImageUrl(row.image_path) });
+  async function catalogProducts() {
+    const rows = await store.listProducts?.() || [];
+    return json({ products: rows.map(publicProduct) });
+  }
+  async function createProduct(request) {
+    if (Number(request.headers.get('content-length') || 0) > 2200000) return json({ error:'Foto maksimal 2 MB.' }, 413);
+    const form = await request.formData();
+    const name = String(form.get('name') || '').trim();
+    const section = String(form.get('section') || '');
+    const cold = String(form.get('cold') || '').trim();
+    const hot = String(form.get('hot') || '').trim();
+    const file = form.get('image');
+    if (name.length < 2 || name.length > 60 || !['signature','coffee','noncoffee','tea','fresh','special'].includes(section))
+      return json({ error:'Nama atau kategori barang tidak valid.' }, 400);
+    const variants = [];
+    for (const [label, value] of [['Cold',cold],['Hot',hot]]) {
+      if (!value) continue;
+      const price = Number(value);
+      if (!Number.isSafeInteger(price) || price < 1000 || price > 1000000 || price % 1000 !== 0)
+        return json({ error:'Harga harus kelipatan Rp 1.000 (maksimal Rp 1.000.000).' }, 400);
+      variants.push([label, price]);
+    }
+    if (!variants.length) return json({ error:'Isi harga Cold atau Hot.' }, 400);
+    if (!(file instanceof File) || !['image/jpeg','image/png','image/webp'].includes(file.type) || !file.size || file.size > 2000000)
+      return json({ error:'Pilih foto PNG, JPEG, atau WebP maksimal 2 MB.' }, 400);
+    const id = `custom-${crypto.randomUUID()}`;
+    const path = `${id}.${file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/webp' ? 'webp' : 'png'}`;
+    await store.uploadProductImage(path, file);
+    const row = await store.createProduct({ id, name, section, variants, image_path:path });
+    return json(publicProduct(row), 201);
+  }
+  async function salesRows() {
     const rows = [];
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
@@ -146,7 +210,19 @@ function makeHandler({ store, provider, authorize, siteOrigin, notificationSecre
       rows.push(...page);
       if (page.length < pageSize) break;
     }
-    return json(summarizeSales(rows));
+    return rows;
+  }
+  const dateIsValid = date => /^\d{4}-\d{2}-\d{2}$/.test(date || '')
+    && !Number.isNaN(Date.parse(`${date}T00:00:00Z`))
+    && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
+  function dateRange(url) {
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    if (!dateIsValid(from) || !dateIsValid(to) || from > to) return null;
+    const start = Date.parse(`${from}T00:00:00+07:00`);
+    const end = Date.parse(`${to}T00:00:00+07:00`) + 86400000;
+    if (end - start > 3661 * 86400000) return null;
+    return { from, to, start: new Date(start).toISOString(), end: new Date(end).toISOString() };
   }
   async function applyProviderStatus(row, force = false) {
     if (!provider) return row;
@@ -171,7 +247,8 @@ function makeHandler({ store, provider, authorize, siteOrigin, notificationSecre
     let checkoutToken;
     try {
       const input = await request.json();
-      priced = priceOrder(input.lines);
+      const extra = Object.fromEntries((await store.listProducts?.() || []).map(row => [row.id, { name:row.name, variants:row.variants }]));
+      priced = priceOrder(input.lines, extra);
       checkoutToken = input.checkoutToken || crypto.randomUUID();
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(checkoutToken)) throw new Error('Identitas checkout tidak valid.');
     }
@@ -272,12 +349,14 @@ function makeHandler({ store, provider, authorize, siteOrigin, notificationSecre
     const cors = { 'access-control-allow-origin': siteOrigin, 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, authorization, apikey', 'vary': 'Origin' };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     // Supabase may pass either the public gateway path or the function-local path.
-    const path = new URL(request.url).pathname.replace(/^.*\/payments(?=\/|$)/, '') || '/';
+    const requestUrl = new URL(request.url);
+    const path = requestUrl.pathname.replace(/^.*\/payments(?=\/|$)/, '') || '/';
     const order = path.match(/^\/orders\/(LP-[0-9a-f-]{36})(?:\/(qr|cash))?$/);
     const posOrder = path.match(/^\/pos\/orders\/(LP-[0-9a-f-]{36})\/(confirm-cash|confirm-qris|sync|qr)$/);
     let response;
     try {
-      if (path === '/orders' && request.method === 'POST') response = await createOrder(request);
+      if (path === '/catalog' && request.method === 'GET') response = await catalogProducts();
+      else if (path === '/orders' && request.method === 'POST') response = await createOrder(request);
       else if (order && request.method === 'GET' && !order[2]) response = await customerOrder(order[1]);
       else if (order && request.method === 'GET' && order[2] === 'qr') {
         const row = await store.get(order[1]);
@@ -290,8 +369,20 @@ function makeHandler({ store, provider, authorize, siteOrigin, notificationSecre
       else if (path.startsWith('/pos/')) {
         const allowed = await authorize(request);
         if (!allowed) response = json({ error: 'Akses kasir ditolak.' }, 401);
-        else if (path === '/pos/orders' && request.method === 'GET') response = json({ orders: await store.list(100) });
-        else if (path === '/pos/summary' && request.method === 'GET') response = await salesSummary();
+        else if (path === '/pos/orders' && request.method === 'GET') {
+          const range = requestUrl.searchParams.has('from') || requestUrl.searchParams.has('to') ? dateRange(requestUrl) : null;
+          response = (requestUrl.searchParams.has('from') || requestUrl.searchParams.has('to')) && !range
+            ? json({ error: 'Rentang tanggal tidak valid (maksimal 10 tahun).' }, 400)
+            : json({ orders: range ? await store.listByDateRange(range.start, range.end, 500) : await store.list(100) });
+        }
+        else if (path === '/pos/summary' && request.method === 'GET') response = json(summarizeSales(await salesRows()));
+        else if (path === '/pos/report' && request.method === 'GET') {
+          const range = dateRange(requestUrl);
+          response = range ? json(summarizeSalesRange(await salesRows(), range.from, range.to))
+            : json({ error: 'Rentang tanggal tidak valid (maksimal 10 tahun).' }, 400);
+        }
+        else if (path === '/pos/products' && request.method === 'GET') response = await catalogProducts();
+        else if (path === '/pos/products' && request.method === 'POST') response = await createProduct(request);
         else if (posOrder && request.method === 'POST' && posOrder[2] === 'confirm-cash') response = await cashPaid(posOrder[1]);
         else if (posOrder && request.method === 'POST' && posOrder[2] === 'confirm-qris') response = await manualQrPaid(posOrder[1]);
         else if (posOrder && request.method === 'POST' && posOrder[2] === 'qr') response = await uploadManualQr(posOrder[1], request);
@@ -333,6 +424,7 @@ const automated = Boolean(notificationSecret && outletId && clientId && clientSe
 
 const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
 const table = () => supabase.from('loka_orders');
+const productsTable = () => supabase.from('loka_products');
 const checked = ({ data, error }) => { if (error) throw error; return data; };
 const store = {
   async insert(row) { return checked(await table().insert(row).select().single()); },
@@ -343,11 +435,23 @@ const store = {
       .eq('id', id).eq('status', currentStatus).select().maybeSingle());
   },
   async list(limit) { return checked(await table().select('*').order('created_at', { ascending: false }).limit(limit)); },
+  async listByDateRange(start, end, limit) {
+    return checked(await table().select('*').gte('created_at', start).lt('created_at', end)
+      .order('created_at', { ascending: false }).limit(limit));
+  },
   async listSalesPage(offset, limit) {
     return checked(await table().select('status,amount,lines,paid_at')
       .in('status', ['paid_qris', 'paid_qris_manual', 'paid_cash', 'double_paid'])
       .order('paid_at', { ascending: false }).range(offset, offset + limit - 1));
   },
+  async listProducts() { return checked(await productsTable().select('*').eq('active', true).order('created_at', { ascending:false })); },
+  async createProduct(product) { return checked(await productsTable().insert(product).select().single()); },
+  async uploadProductImage(path, file) {
+    const { error } = await supabase.storage.from('loka-products').upload(path, file, { contentType:file.type, upsert:false });
+    if (error) throw error;
+    return supabase.storage.from('loka-products').getPublicUrl(path).data.publicUrl;
+  },
+  productImageUrl(path) { return supabase.storage.from('loka-products').getPublicUrl(path).data.publicUrl; },
   async uploadQr(id, file) {
     const key = `${id}.${file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/webp' ? 'webp' : 'png'}`;
     const { error } = await supabase.storage.from('loka-qris').upload(key, file, { contentType:file.type, upsert:true });

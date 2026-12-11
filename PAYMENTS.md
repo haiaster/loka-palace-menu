@@ -23,6 +23,12 @@ Checkout QRIS manual aktif di https://haiaster.github.io/loka-palace-menu/ dan k
 
 Kasir membuka `pos.html` dari situs yang sama. Halaman itu memakai Supabase Auth email/kata sandi. Database tidak dapat dibaca langsung oleh pengunjung; semua akses pesanan lewat fungsi. QRIS statis berada di aset publik agar pelanggan bisa memindainya; akses POS dan data pesanan tetap memerlukan akun kasir.
 
+## Pengelolaan kasir dan katalog
+
+Menu tiga garis di POS memuat pesanan masuk hari ini (berdasarkan tanggal WIB), arsip struk menurut tanggal/rentang tanggal, omzet menurut tanggal/rentang tanggal, dan tambah barang. Grafik omzet harian, bulanan, dan tahunan hanya menghitung pesanan yang sudah dikonfirmasi lunas; pembayaran ganda yang belum diselesaikan dikecualikan. Daftar terlaris hari ini dan bulan ini diurutkan berdasarkan jumlah gelas terjual. "Pendapatan" di sini berarti omzet kotor, bukan laba bersih.
+
+Barang yang ditambahkan kasir disimpan pada tabel `loka_products` dan fotonya pada bucket publik `loka-products`. Menu pelanggan mengambilnya dari endpoint `/catalog` dan menambahkannya pada kategori terpilih saat halaman dimuat. Harga selalu dihitung ulang di server saat checkout. Agar fitur ini aktif, jalankan `supabase/migrations/202612110001_products.sql` terlebih dahulu, lalu deploy ulang Edge Function dari `supabase/dashboard-bundle.ts`, baru terbitkan `pos.html` dan aset pelanggan yang terkait. Jangan mengubah urutan ini karena fungsi checkout baru membutuhkan tabel produk.
+
 ## Mengaktifkan GoBiz otomatis nanti
 
 Mintalah akses integrasi GoBiz Payment API untuk outlet: `GOAUTH_CLIENT_ID`, `GOAUTH_CLIENT_SECRET`, `GOBIZ_OUTLET_ID`, dan `GOBIZ_NOTIFICATION_SECRET`, dengan cakupan `payment:transaction:read` dan `payment:transaction:write`. Set sebagai Supabase secrets, lalu uji sandbox termasuk transaksi berhasil, gagal, jumlah yang cocok, notifikasi bertanda tangan, dan potensi pembayaran ganda. Gunakan `GOBIZ_ENV=production` hanya setelah pengujian. Jika pelanggan beralih ke tunai setelah QRIS dibuat, QR tersebut mungkin masih dapat dibayar; POS akan memeriksa status GoBiz sebelum mengonfirmasi tunai, dan menandai `double_paid` bila pembayaran QRIS menyusul.

@@ -1,4 +1,4 @@
-(() => {
+(async () => {
   const menuRoot = document.getElementById('menu');
   const cartButton = document.getElementById('cart-trigger');
   const cartCount = document.getElementById('cart-count');
@@ -13,7 +13,8 @@
   const selected = new Map();
   const quantities = new Map();
   const money = value => `Rp ${new Intl.NumberFormat('id-ID').format(value * 1000)}`;
-  const asset = filename => `assets/${encodeURIComponent(filename)}`;
+  const asset = filename => /^https:\/\/[a-z0-9.-]+\.supabase\.co\/storage\/v1\/object\/public\/loka-products\/custom-[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(filename)
+    ? filename : `assets/${encodeURIComponent(filename)}`;
   const readStore = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
   const writeStore = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
   const paymentApi = String(window.LOKA_PAYMENT_API_BASE || '').replace(/\/$/, '');
@@ -60,6 +61,27 @@
       : `<div class="grid">${section.items.map(item => card(register(item, section.id))).join('')}</div>`;
     return `<section id="${section.id}" class="${section.id}">${heading}${groups}</section>`;
   }).join('');
+
+  if (paymentApi) {
+    try {
+      const response = await fetch(`${paymentApi}/catalog`, { cache:'no-store', signal:AbortSignal.timeout(3500) });
+      if (!response.ok) throw new Error('Katalog belum tersedia.');
+      const { products: extras } = await response.json();
+      for (const item of extras || []) {
+        if (!/^custom-[0-9a-f-]{36}$/.test(item.id) || !Array.isArray(item.variants)) continue;
+        const grid = menuRoot.querySelector(`#${item.section} .grid:last-of-type`);
+        if (!grid) continue;
+        const variants = item.variants.filter(v => ['Cold','Hot'].includes(v[0]) && Number.isSafeInteger(v[1]) && v[1] > 0 && v[1] % 1000 === 0)
+          .map(([label, price]) => ({ label, price:price / 1000, image:item.imageUrl }));
+        if (!variants.length) continue;
+        const product = { id:item.id, name:item.name, variants, latte:false };
+        products.set(product.id, product);
+        selected.set(product.id, 0);
+        quantities.set(product.id, 1);
+        grid.insertAdjacentHTML('beforeend', card(product));
+      }
+    } catch (error) { console.warn('Produk tambahan belum dapat dimuat:', error); }
+  }
 
   // Keep only product and variant IDs from saved browser state; prices always come from this menu.
   cart = readStore('loka-palace-cart', []).filter(line => {
@@ -253,7 +275,7 @@
       : pendingOrder?.status === 'pending_qris' && pendingOrder.qrUrl ? `${paymentApi}${pendingOrder.qrUrl}` : '';
     const staticQr = qrSource === merchantQrImage;
     const qrImage = qrSource ? staticQr
-      ? `<div class="payment-qr"><img src="${safe(qrSource)}" alt="QRIS GoPay Merchant Loka Palace" width="1128" height="1600"></div>`
+      ? `<div class="payment-qr"><img src="${safe(qrSource)}" alt="QRIS GoPay Merchant Loka Palace" width="1129" height="1600"></div>`
       : `<div class="payment-qr"><img src="${safe(qrSource)}" alt="QRIS Loka Palace" width="256" height="256"></div>` : '';
     const qrisPanel = pendingOrder && ['pending_qris', 'awaiting_qris_manual'].includes(status)
       ? `<div class="payment-status" role="status">${status === 'pending_qris' ? 'Menunggu pembayaran QRIS…' : 'QRIS GoPay Merchant · menunggu konfirmasi kasir'}</div>${qrImage}<p class="receipt-note">${status === 'pending_qris' ? 'Scan QRIS ini. Status akan diperiksa otomatis.' : staticQr ? `Scan QRIS, lalu masukkan tepat ${money(total(receipt.lines))} di aplikasi pembayaran. Tunjukkan receipt ke kasir; status lunas setelah kasir mencocokkan transaksi di GoPay Merchant.` : pendingOrder.qrUrl ? 'Scan QRIS sesuai total pesanan. Kasir akan memverifikasi transaksi di GoPay Merchant.' : 'QRIS belum tersedia. Hubungi kasir.'}</p><button type="button" class="cart-secondary" data-cart-action="check-payment">Perbarui status</button>` : '';

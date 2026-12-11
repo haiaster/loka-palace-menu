@@ -1,5 +1,5 @@
 import { priceOrder } from '../_shared/catalog.js';
-import { summarizeSales } from './sales.js';
+import { summarizeSales, summarizeSalesRange } from './sales.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -27,7 +27,40 @@ async function verifyNotification(raw, signature, secret) {
 }
 
 export function makeHandler({ store, provider, authorize, siteOrigin, notificationSecret }) {
-  async function salesSummary() {
+  const publicProduct = row => ({ id:row.id, section:row.section, name:row.name,
+    variants:row.variants, imageUrl:store.productImageUrl(row.image_path) });
+  async function catalogProducts() {
+    const rows = await store.listProducts?.() || [];
+    return json({ products: rows.map(publicProduct) });
+  }
+  async function createProduct(request) {
+    if (Number(request.headers.get('content-length') || 0) > 2200000) return json({ error:'Foto maksimal 2 MB.' }, 413);
+    const form = await request.formData();
+    const name = String(form.get('name') || '').trim();
+    const section = String(form.get('section') || '');
+    const cold = String(form.get('cold') || '').trim();
+    const hot = String(form.get('hot') || '').trim();
+    const file = form.get('image');
+    if (name.length < 2 || name.length > 60 || !['signature','coffee','noncoffee','tea','fresh','special'].includes(section))
+      return json({ error:'Nama atau kategori barang tidak valid.' }, 400);
+    const variants = [];
+    for (const [label, value] of [['Cold',cold],['Hot',hot]]) {
+      if (!value) continue;
+      const price = Number(value);
+      if (!Number.isSafeInteger(price) || price < 1000 || price > 1000000 || price % 1000 !== 0)
+        return json({ error:'Harga harus kelipatan Rp 1.000 (maksimal Rp 1.000.000).' }, 400);
+      variants.push([label, price]);
+    }
+    if (!variants.length) return json({ error:'Isi harga Cold atau Hot.' }, 400);
+    if (!(file instanceof File) || !['image/jpeg','image/png','image/webp'].includes(file.type) || !file.size || file.size > 2000000)
+      return json({ error:'Pilih foto PNG, JPEG, atau WebP maksimal 2 MB.' }, 400);
+    const id = `custom-${crypto.randomUUID()}`;
+    const path = `${id}.${file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/webp' ? 'webp' : 'png'}`;
+    await store.uploadProductImage(path, file);
+    const row = await store.createProduct({ id, name, section, variants, image_path:path });
+    return json(publicProduct(row), 201);
+  }
+  async function salesRows() {
     const rows = [];
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
@@ -35,7 +68,19 @@ export function makeHandler({ store, provider, authorize, siteOrigin, notificati
       rows.push(...page);
       if (page.length < pageSize) break;
     }
-    return json(summarizeSales(rows));
+    return rows;
+  }
+  const dateIsValid = date => /^\d{4}-\d{2}-\d{2}$/.test(date || '')
+    && !Number.isNaN(Date.parse(`${date}T00:00:00Z`))
+    && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
+  function dateRange(url) {
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    if (!dateIsValid(from) || !dateIsValid(to) || from > to) return null;
+    const start = Date.parse(`${from}T00:00:00+07:00`);
+    const end = Date.parse(`${to}T00:00:00+07:00`) + 86400000;
+    if (end - start > 3661 * 86400000) return null;
+    return { from, to, start: new Date(start).toISOString(), end: new Date(end).toISOString() };
   }
   async function applyProviderStatus(row, force = false) {
     if (!provider) return row;
@@ -60,7 +105,8 @@ export function makeHandler({ store, provider, authorize, siteOrigin, notificati
     let checkoutToken;
     try {
       const input = await request.json();
-      priced = priceOrder(input.lines);
+      const extra = Object.fromEntries((await store.listProducts?.() || []).map(row => [row.id, { name:row.name, variants:row.variants }]));
+      priced = priceOrder(input.lines, extra);
       checkoutToken = input.checkoutToken || crypto.randomUUID();
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(checkoutToken)) throw new Error('Identitas checkout tidak valid.');
     }
@@ -161,12 +207,14 @@ export function makeHandler({ store, provider, authorize, siteOrigin, notificati
     const cors = { 'access-control-allow-origin': siteOrigin, 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, authorization, apikey', 'vary': 'Origin' };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     // Supabase may pass either the public gateway path or the function-local path.
-    const path = new URL(request.url).pathname.replace(/^.*\/payments(?=\/|$)/, '') || '/';
+    const requestUrl = new URL(request.url);
+    const path = requestUrl.pathname.replace(/^.*\/payments(?=\/|$)/, '') || '/';
     const order = path.match(/^\/orders\/(LP-[0-9a-f-]{36})(?:\/(qr|cash))?$/);
     const posOrder = path.match(/^\/pos\/orders\/(LP-[0-9a-f-]{36})\/(confirm-cash|confirm-qris|sync|qr)$/);
     let response;
     try {
-      if (path === '/orders' && request.method === 'POST') response = await createOrder(request);
+      if (path === '/catalog' && request.method === 'GET') response = await catalogProducts();
+      else if (path === '/orders' && request.method === 'POST') response = await createOrder(request);
       else if (order && request.method === 'GET' && !order[2]) response = await customerOrder(order[1]);
       else if (order && request.method === 'GET' && order[2] === 'qr') {
         const row = await store.get(order[1]);
@@ -179,8 +227,20 @@ export function makeHandler({ store, provider, authorize, siteOrigin, notificati
       else if (path.startsWith('/pos/')) {
         const allowed = await authorize(request);
         if (!allowed) response = json({ error: 'Akses kasir ditolak.' }, 401);
-        else if (path === '/pos/orders' && request.method === 'GET') response = json({ orders: await store.list(100) });
-        else if (path === '/pos/summary' && request.method === 'GET') response = await salesSummary();
+        else if (path === '/pos/orders' && request.method === 'GET') {
+          const range = requestUrl.searchParams.has('from') || requestUrl.searchParams.has('to') ? dateRange(requestUrl) : null;
+          response = (requestUrl.searchParams.has('from') || requestUrl.searchParams.has('to')) && !range
+            ? json({ error: 'Rentang tanggal tidak valid (maksimal 10 tahun).' }, 400)
+            : json({ orders: range ? await store.listByDateRange(range.start, range.end, 500) : await store.list(100) });
+        }
+        else if (path === '/pos/summary' && request.method === 'GET') response = json(summarizeSales(await salesRows()));
+        else if (path === '/pos/report' && request.method === 'GET') {
+          const range = dateRange(requestUrl);
+          response = range ? json(summarizeSalesRange(await salesRows(), range.from, range.to))
+            : json({ error: 'Rentang tanggal tidak valid (maksimal 10 tahun).' }, 400);
+        }
+        else if (path === '/pos/products' && request.method === 'GET') response = await catalogProducts();
+        else if (path === '/pos/products' && request.method === 'POST') response = await createProduct(request);
         else if (posOrder && request.method === 'POST' && posOrder[2] === 'confirm-cash') response = await cashPaid(posOrder[1]);
         else if (posOrder && request.method === 'POST' && posOrder[2] === 'confirm-qris') response = await manualQrPaid(posOrder[1]);
         else if (posOrder && request.method === 'POST' && posOrder[2] === 'qr') response = await uploadManualQr(posOrder[1], request);

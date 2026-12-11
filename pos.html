@@ -6,10 +6,10 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Kasir · Loka Palace</title>
   <link rel="icon" href="assets/loka-logo.jpeg">
-  <link rel="stylesheet" href="assets/pos.css?v=chart-20261210">
+  <link rel="stylesheet" href="assets/pos.css?v=owner-20261211">
 </head>
 <body>
-  <header class="pos-header"><img src="assets/loka-logo.jpeg" alt=""><div><small>LOKA PALACE</small><h1>Kasir</h1></div><button id="logout" type="button" hidden>Keluar</button></header>
+  <header class="pos-header"><button id="pos-menu-toggle" class="pos-menu-toggle" type="button" aria-label="Buka menu kasir" aria-expanded="false" aria-controls="pos-nav" hidden><span></span><span></span><span></span></button><img src="assets/loka-logo.jpeg" alt=""><div><small>LOKA PALACE</small><h1>Kasir</h1></div><button id="logout" type="button" hidden>Keluar</button></header>
   <main>
     <p id="notice" role="status"></p>
     <section id="login-panel" class="login-panel">
@@ -18,7 +18,8 @@
       <form id="login-form"><label>Email<input id="email" type="email" autocomplete="username" required></label><label>Kata sandi<input id="password" type="password" autocomplete="current-password" required></label><button type="submit">Masuk</button></form>
     </section>
     <section id="orders-panel" hidden>
-      <section class="sales-panel" aria-labelledby="sales-title">
+      <nav id="pos-nav" class="pos-nav" aria-label="Menu kasir" hidden><a href="#incoming">Pesanan masuk</a><a href="#receipts">Struk</a><a href="#sales">Omzet &amp; penjualan</a><a href="#products">Tambah barang</a></nav>
+      <section class="sales-panel" id="sales" aria-labelledby="sales-title">
         <div class="toolbar"><h2 id="sales-title">Ringkasan penjualan</h2><span id="sales-period">WIB</span></div>
         <div class="sales-cards">
           <article><span>Hari ini</span><strong id="sales-today">Rp 0</strong><small id="sales-today-count">0 pesanan lunas</small></article>
@@ -28,19 +29,20 @@
         <section class="sales-chart" aria-labelledby="sales-chart-title">
           <div class="chart-heading"><h3 id="sales-chart-title">Grafik omzet</h3><div class="chart-periods" role="tablist" aria-label="Periode grafik omzet"><button type="button" role="tab" aria-selected="true" data-period="daily">Harian</button><button type="button" role="tab" aria-selected="false" data-period="monthly">Bulanan</button><button type="button" role="tab" aria-selected="false" data-period="yearly">Tahunan</button></div></div>
           <div class="sales-chart-scroll"><div id="sales-chart-bars" class="sales-chart-bars" role="group" aria-label="Omzet harian"></div></div>
-          <p id="sales-chart-detail" class="sales-chart-detail" role="status">Pilih batang untuk melihat jumlah pesanan.</p>
+          <p id="sales-chart-detail" class="sales-chart-detail" role="status">Pilih titik untuk melihat jumlah pesanan.</p>
         </section>
-        <h3>Paling laris bulan ini</h3><ol id="sales-top"><li>Belum ada penjualan bulan ini.</li></ol>
+        <div class="range-panel"><h3>Omzet sesuai tanggal</h3><form id="sales-range-form" class="date-range"><label>Dari<input id="sales-from" type="date" required></label><label>Sampai<input id="sales-to" type="date" required></label><button type="submit">Lihat omzet</button></form><p id="sales-range-result" role="status">Pilih tanggal atau rentang hari.</p><ol id="sales-range-top"></ol></div>
+        <div class="top-products"><div><h3>Terlaris hari ini</h3><ol id="sales-top-today"><li>Belum ada penjualan hari ini.</li></ol></div><div><h3>Terlaris bulan ini</h3><ol id="sales-top"><li>Belum ada penjualan bulan ini.</li></ol></div></div>
         <p id="sales-warning" class="sales-warning" hidden></p>
         <p class="sales-note">Angka di atas adalah omzet dari pesanan yang telah dikonfirmasi lunas. Laba bersih memerlukan data biaya.</p>
       </section>
-      <div class="toolbar"><h2>Pesanan masuk</h2><button id="refresh" type="button">Perbarui</button></div>
-      <p class="help">QRIS statis: cocokkan nominal dan transaksi di aplikasi GoPay Merchant sebelum menekan “Konfirmasi QRIS”. Tunai: terima uangnya dahulu sebelum konfirmasi.</p>
-      <div id="order-list" class="order-list"></div>
+      <section id="incoming" class="pos-section"><div class="toolbar"><h2>Pesanan masuk hari ini</h2><button id="refresh" type="button">Perbarui</button></div><p class="help">QRIS statis: cocokkan nominal dan transaksi di aplikasi GoPay Merchant sebelum menekan “Konfirmasi QRIS”. Tunai: terima uangnya dahulu sebelum konfirmasi.</p><div id="order-list" class="order-list"></div></section>
+      <section id="receipts" class="pos-section"><div class="toolbar"><h2>Arsip struk</h2></div><p class="help">Pesanan dari hari sebelumnya tetap tersimpan di sini. Pilih satu tanggal atau rentang tanggal.</p><form id="receipt-range-form" class="date-range"><label>Dari<input id="receipt-from" type="date" required></label><label>Sampai<input id="receipt-to" type="date" required></label><button type="submit">Cari struk</button></form><p id="receipt-range-status" role="status"></p><div id="receipt-list" class="order-list"></div></section>
+      <section id="products" class="pos-section"><div class="toolbar"><h2>Tambah barang</h2></div><p class="help">Barang baru akan muncul pada menu pelanggan setelah disimpan. Harga diisi dalam rupiah dan dihitung ulang oleh server saat checkout.</p><form id="product-form" class="product-form"><label>Nama minuman<input name="name" maxlength="60" minlength="2" required></label><label>Kategori<select name="section" required><option value="signature">Signature</option><option value="coffee">Coffee</option><option value="noncoffee">Non Coffee</option><option value="tea">Tea</option><option value="fresh">Fresh</option><option value="special">Special</option></select></label><label>Harga Cold (Rp)<input name="cold" type="number" min="1000" max="1000000" step="1000" placeholder="Contoh: 25000"></label><label>Harga Hot (Rp)<input name="hot" type="number" min="1000" max="1000000" step="1000" placeholder="Kosongkan jika tidak ada"></label><label>Foto minuman<input name="image" type="file" accept="image/png,image/jpeg,image/webp" required></label><button type="submit">Simpan dan tampilkan di menu</button></form><p id="product-status" role="status"></p><div id="product-list" class="product-list"></div></section>
     </section>
   </main>
   <div id="print-area" hidden></div>
   <script src="assets/payment-config.js?v=qris-20261210"></script>
-  <script src="assets/pos.js?v=chart-20261210"></script>
+  <script src="assets/pos.js?v=owner-20261211"></script>
 </body>
 </html>
