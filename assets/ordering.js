@@ -248,12 +248,12 @@
     const paid = ['paid_qris', 'paid_qris_manual', 'paid_cash', 'double_paid'].includes(status);
     const message = `Halo Loka Palace, saya ingin memesan:\n${orderLines}\nTotal: ${money(total(receipt.lines))}\nNo. receipt: ${receipt.number}${paid ? '\nStatus: lunas' : ''}`;
     const whatsappUrl = `https://wa.me/6285311979470?text=${encodeURIComponent(message)}`;
-    const qrSource = ['pending_qris', 'awaiting_qris_manual'].includes(pendingOrder?.status) && pendingOrder.qrUrl
-      ? `${paymentApi}${pendingOrder.qrUrl}`
-      : pendingOrder?.status === 'awaiting_qris_manual' && merchantQrImage ? merchantQrImage : '';
+    const qrSource = pendingOrder?.status === 'awaiting_qris_manual' && merchantQrImage
+      ? merchantQrImage
+      : pendingOrder?.status === 'pending_qris' && pendingOrder.qrUrl ? `${paymentApi}${pendingOrder.qrUrl}` : '';
     const staticQr = qrSource === merchantQrImage;
     const qrImage = qrSource ? staticQr
-      ? `<div class="payment-qr"><div class="payment-qr-crop"><img src="${safe(qrSource)}" alt="QRIS statis GoPay Merchant haiaster" width="738" height="1600"></div></div>`
+      ? `<div class="payment-qr"><img src="${safe(qrSource)}" alt="QRIS GoPay Merchant Loka Palace" width="1128" height="1600"></div>`
       : `<div class="payment-qr"><img src="${safe(qrSource)}" alt="QRIS Loka Palace" width="256" height="256"></div>` : '';
     const qrisPanel = pendingOrder && ['pending_qris', 'awaiting_qris_manual'].includes(status)
       ? `<div class="payment-status" role="status">${status === 'pending_qris' ? 'Menunggu pembayaran QRIS…' : 'QRIS GoPay Merchant · menunggu konfirmasi kasir'}</div>${qrImage}<p class="receipt-note">${status === 'pending_qris' ? 'Scan QRIS ini. Status akan diperiksa otomatis.' : staticQr ? `Scan QRIS, lalu masukkan tepat ${money(total(receipt.lines))} di aplikasi pembayaran. Tunjukkan receipt ke kasir; status lunas setelah kasir mencocokkan transaksi di GoPay Merchant.` : pendingOrder.qrUrl ? 'Scan QRIS sesuai total pesanan. Kasir akan memverifikasi transaksi di GoPay Merchant.' : 'QRIS belum tersedia. Hubungi kasir.'}</p><button type="button" class="cart-secondary" data-cart-action="check-payment">Perbarui status</button>` : '';
